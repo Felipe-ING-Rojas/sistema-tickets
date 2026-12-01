@@ -1,0 +1,95 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function esTextoNoVacio(valor, maxLen) {
+      return valor is string && valor.trim().size() > 0 && valor.size() <= maxLen;
+    }
+
+    function esEstadoValido(estado) {
+      return estado in ['pendiente', 'resuelto', 'rechazado', 'nulo'];
+    }
+
+    function esPrioridadValida(prioridad) {
+      return prioridad in ['baja', 'normal', 'alta', 'urgente'];
+    }
+
+    function esCodigoUsuarioValido(codigo) {
+      return codigo is string && codigo.matches('^USR-[A-Z0-9]{6}$');
+    }
+
+    // Colección de perfiles locales registrados en primer uso
+    match /usuarios/{userId} {
+      allow read: if true;
+
+      allow create: if esCodigoUsuarioValido(userId)
+        && request.resource.data.user_id == userId
+        && esTextoNoVacio(request.resource.data.nombre_apellido, 120)
+        && esTextoNoVacio(request.resource.data.area_trabajo, 120)
+        && request.resource.data.creado_en is timestamp
+        && request.resource.data.actualizado_en is timestamp;
+
+      allow update: if esCodigoUsuarioValido(userId)
+        && request.resource.data.user_id == resource.data.user_id
+        && request.resource.data.creado_en == resource.data.creado_en
+        && esTextoNoVacio(request.resource.data.nombre_apellido, 120)
+        && esTextoNoVacio(request.resource.data.area_trabajo, 120)
+        && (!('password_hash' in request.resource.data) || esTextoNoVacio(request.resource.data.password_hash, 128))
+        && (!('password_salt' in request.resource.data) || esTextoNoVacio(request.resource.data.password_salt, 128))
+        && request.resource.data.actualizado_en is timestamp;
+
+      allow delete: if false;
+    }
+
+    // Configuración de contraseña de administración
+    match /configuracion/{docId} {
+      allow read: if true;
+
+      allow create, update: if docId == 'admin'
+        && esTextoNoVacio(request.resource.data.password_hash, 128)
+        && esTextoNoVacio(request.resource.data.password_salt, 128)
+        && request.resource.data.actualizado_en is timestamp;
+
+      allow delete: if false;
+    }
+
+    // Colección de tickets con validación de ciclo de vida y tope estricto de 48h
+    match /tickets/{ticketId} {
+      allow read: if true;
+
+      allow create: if esCodigoUsuarioValido(request.resource.data.user_id)
+        && esTextoNoVacio(request.resource.data.nombre_apellido, 120)
+        && esTextoNoVacio(request.resource.data.area_trabajo, 120)
+        && esTextoNoVacio(request.resource.data.titulo, 200)
+        && esTextoNoVacio(request.resource.data.descripcion, 4000)
+        && esPrioridadValida(request.resource.data.prioridad)
+        && request.resource.data.estado == 'pendiente'
+        && request.resource.data.creado_en is timestamp
+        && request.resource.data.vence_en is timestamp
+        && request.resource.data.limite_maximo_en is timestamp
+        && request.resource.data.vence_en == request.resource.data.creado_en + duration.value(24, 'h')
+        && request.resource.data.limite_maximo_en == request.resource.data.creado_en + duration.value(48, 'h')
+        && request.resource.data.extensiones_count == 0
+        && request.resource.data.actualizado_en is timestamp;
+
+      allow update: if esEstadoValido(request.resource.data.estado)
+        // Campos inmutables del ticket original
+        && request.resource.data.user_id == resource.data.user_id
+        && request.resource.data.creado_en == resource.data.creado_en
+        && request.resource.data.limite_maximo_en == resource.data.limite_maximo_en
+        && request.resource.data.actualizado_en is timestamp
+        // Regla inquebrantable: vence_en jamás supera las 48h desde creado_en
+        && request.resource.data.vence_en is timestamp
+        && request.resource.data.vence_en <= resource.data.creado_en + duration.value(48, 'h')
+        && request.resource.data.vence_en >= resource.data.vence_en
+        // No se permiten nuevas extensiones si ya estaba cerrado
+        && (
+          resource.data.estado == 'pendiente'
+          || request.resource.data.vence_en == resource.data.vence_en
+        );
+
+      allow delete: if false;
+    }
+  }
+}

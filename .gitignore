@@ -1,0 +1,17 @@
+# Credenciales reales de Firebase y variables de entorno
+.env
+.env.*
+!.env.example
+firebase-config.js
+src/config/firebase-config.js
+
+# Dependencias y artefactos locales
+node_modules/
+dist/
+.firebase/
+firebase-debug.log
+firestore-debug.log
+
+# Sistema operativo / Editor
+.DS_Store
+Thumbs.db

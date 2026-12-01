@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sistema de Tickets · Panel de Soporte</title>
+  <link rel="stylesheet" href="./src/styles/main.css">
+  <link rel="stylesheet" href="./src/styles/support.css">
+</head>
+<body>
+  <!-- Protección de acceso básica del Panel de Soporte -->
+  <section id="pantalla-acceso-soporte" class="registro-overlay" aria-labelledby="titulo-acceso-soporte">
+    <div class="registro-card">
+      <span class="registro-badge">Área Restringida · Equipo de Soporte</span>
+      <h1 id="titulo-acceso-soporte">Acceso al Panel de Soporte</h1>
+      <p>
+        Ingresa la clave de acceso del equipo de soporte para gestionar tickets, revisar métricas
+        mensuales y atender alertas prioritarias.
+      </p>
+
+      <form id="form-acceso-soporte" class="form-stack" novalidate>
+        <div class="field">
+          <label for="soporte-clave">Clave de acceso</label>
+          <input
+            id="soporte-clave"
+            name="clave"
+            type="password"
+            placeholder="Ingresa la clave de soporte"
+            autocomplete="current-password"
+            required
+          >
+        </div>
+
+        <div id="acceso-hint-ejemplo" class="hint-clave oculto"></div>
+        <div id="acceso-feedback" class="feedback oculto" role="alert"></div>
+
+        <button id="btn-ingresar-soporte" type="submit" class="btn-primary">
+          Ingresar al Panel
+        </button>
+
+        <a href="./index.html" class="sidebar-link" style="background: transparent; color: var(--text-secondary); border-color: var(--border-color);">
+          Volver a Vista de Usuario
+        </a>
+      </form>
+    </div>
+  </section>
+
+  <!-- Dashboard de Soporte -->
+  <div id="panel-soporte" class="support-layout oculto">
+    <aside class="support-sidebar" aria-label="Navegación del panel de soporte">
+      <div>
+        <div class="sidebar-brand">
+          <h1>Panel de Soporte</h1>
+          <span>America/Santiago · Tiempo real</span>
+        </div>
+
+        <nav class="sidebar-nav">
+          <button type="button" class="nav-item activo" data-vista="home">
+            <span>Inicio (Home)</span>
+          </button>
+          <button type="button" class="nav-item" data-vista="nuevos">
+            <span>Tickets Nuevos</span>
+            <span id="badge-nav-nuevos" class="nav-count">0</span>
+          </button>
+          <button type="button" class="nav-item" data-vista="pendientes">
+            <span>Pendientes</span>
+            <span class="nav-badges">
+              <span id="badge-nav-vencidos" class="nav-count nav-count-danger oculto">0</span>
+              <span id="badge-nav-pendientes" class="nav-count">0</span>
+            </span>
+          </button>
+          <button type="button" class="nav-item" data-vista="historial">
+            <span>Historial General</span>
+            <span id="badge-nav-historial" class="nav-count">0</span>
+          </button>
+          <button type="button" class="nav-item" data-vista="usuarios">
+            <span>Usuarios</span>
+            <span id="badge-nav-usuarios" class="nav-count">0</span>
+          </button>
+        </nav>
+      </div>
+
+      <div class="sidebar-footer">
+        <div id="soporte-conn-pill" class="conn-pill local" role="status" aria-live="polite">
+          <span class="conn-dot" aria-hidden="true"></span>
+          <span id="soporte-conn-text">Inicializando...</span>
+        </div>
+        <button id="btn-cambiar-clave-admin" type="button" class="sidebar-link">Cambiar clave Admin</button>
+        <a href="./index.html" class="sidebar-link">Ir a Vista de Usuario</a>
+        <button id="btn-bloquear-soporte" type="button" class="btn-lock">Bloquear Panel</button>
+      </div>
+    </aside>
+
+    <main class="support-main">
+      <div id="soporte-banner-config" class="banner-config oculto" style="width: 100%; margin: 0;" role="status">
+        <strong>Modo local temporal:</strong>
+        <span id="soporte-banner-config-texto"></span>
+      </div>
+
+      <!-- Alerta prioritaria al ingresar (> 24 horas en estado pendiente) -->
+      <section id="alerta-vencidos-24h" class="alerta-prioritaria oculto" aria-live="assertive">
+        <div class="alerta-header">
+          <div class="alerta-titulo-wrap">
+            <span class="alerta-pill">Alerta prioritaria &gt; 24 h</span>
+            <h2 id="alerta-vencidos-titulo" class="alerta-titulo"></h2>
+          </div>
+          <button id="btn-ir-pendientes-alerta" type="button" class="btn-action btn-action-rechazar">
+            Ver en Pendientes
+          </button>
+        </div>
+        <div id="alerta-vencidos-lista" class="alerta-lista"></div>
+      </section>
+
+      <!-- Vista: Inicio (Home) -->
+      <section id="vista-home" class="panel-vista" aria-labelledby="titulo-vista-home">
+        <div class="view-header">
+          <div>
+            <h2 id="titulo-vista-home">Resumen Mensual de Soporte</h2>
+            <p id="home-periodo-texto">Mes calendario actual en America/Santiago</p>
+          </div>
+        </div>
+
+        <div id="home-metrics-grid" class="metrics-grid" style="margin-top: 18px;"></div>
+        <div id="home-sla-grid" class="sla-grid" style="margin-top: 16px;"></div>
+        <div id="home-charts-grid" class="charts-grid" style="margin-top: 16px;"></div>
+      </section>
+
+      <!-- Vista: Tickets Nuevos (Hoy 00:00 - 23:59) -->
+      <section id="vista-nuevos" class="panel-vista oculto" aria-labelledby="titulo-vista-nuevos">
+        <div class="view-header">
+          <div>
+            <h2 id="titulo-vista-nuevos">Tickets Nuevos (Hoy)</h2>
+            <p id="nuevos-subtitulo">Tickets creados hoy entre 00:00 y 23:59 (America/Santiago) en estado pendiente.</p>
+          </div>
+        </div>
+        <div id="lista-nuevos" class="ticket-list" style="margin-top: 18px;"></div>
+      </section>
+
+      <!-- Vista: Tickets Pendientes (Días anteriores, ordenados por urgencia) -->
+      <section id="vista-pendientes" class="panel-vista oculto" aria-labelledby="titulo-vista-pendientes">
+        <div class="view-header">
+          <div>
+            <h2 id="titulo-vista-pendientes">Tickets Pendientes (Días Anteriores)</h2>
+            <p>Migrados automáticamente tras el cambio de día a las 00:00, ordenados por urgencia y resaltando los vencidos (&gt; 24 h).</p>
+          </div>
+        </div>
+        <div id="lista-pendientes" class="ticket-list" style="margin-top: 18px;"></div>
+      </section>
+
+      <!-- Vista: Historial General -->
+      <section id="vista-historial" class="panel-vista oculto" aria-labelledby="titulo-vista-historial">
+        <div class="view-header">
+          <div>
+            <h2 id="titulo-vista-historial">Historial General</h2>
+            <p>Consulta completa de tickets registrados y sus resoluciones.</p>
+          </div>
+        </div>
+
+        <div class="panel" style="margin-top: 18px;">
+          <div class="toolbar-historial">
+            <input
+              id="historial-buscar"
+              class="search-input"
+              type="search"
+              placeholder="Buscar por ticket, usuario, área o asunto..."
+              aria-label="Buscar tickets en historial"
+            >
+            <div id="soporte-historial-filtros" class="filter-tabs" style="margin-bottom: 0;"></div>
+          </div>
+          <div id="lista-historial-soporte" class="ticket-list"></div>
+        </div>
+      </section>
+
+      <!-- Vista: Usuarios (gestión de contraseñas por nombre y área) -->
+      <section id="vista-usuarios" class="panel-vista oculto" aria-labelledby="titulo-vista-usuarios">
+        <div class="view-header">
+          <div>
+            <h2 id="titulo-vista-usuarios">Gestión de Usuarios</h2>
+            <p>Busca por Nombre y Área de trabajo para restablecer la contraseña de un usuario si la olvidó.</p>
+          </div>
+        </div>
+
+        <div class="panel" style="margin-top: 18px;">
+          <div class="toolbar-usuarios">
+            <input
+              id="usuarios-buscar-nombre"
+              class="search-input"
+              type="search"
+              placeholder="Buscar por Nombre y Apellido o código USR-XXXXXX..."
+              aria-label="Buscar usuario por nombre o código"
+            >
+            <input
+              id="usuarios-buscar-area"
+              class="search-input"
+              type="search"
+              placeholder="Filtrar por Área de trabajo..."
+              aria-label="Filtrar usuario por área de trabajo"
+            >
+          </div>
+          <div id="usuarios-feedback" class="feedback oculto" style="margin-bottom: 14px;" role="status"></div>
+          <div id="lista-usuarios-soporte" class="ticket-list"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Modal: Resolver / Rechazar / Anular (comentario obligatorio) -->
+  <div id="modal-estado" class="modal-backdrop oculto" role="dialog" aria-modal="true" aria-labelledby="modal-estado-titulo">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-estado-titulo">Gestionar Ticket</h3>
+        <button id="btn-cerrar-modal-estado" type="button" class="btn-close" aria-label="Cerrar">×</button>
+      </div>
+      <div id="modal-estado-info" class="modal-ticket-info"></div>
+
+      <form id="form-modal-estado" class="form-stack" novalidate>
+        <div class="field">
+          <label for="modal-nota-resolucion">Comentario / Motivo para el usuario (obligatorio)</label>
+          <textarea
+            id="modal-nota-resolucion"
+            rows="4"
+            maxlength="2000"
+            placeholder="Describe la solución aplicada, motivo de rechazo o razón de anulación..."
+            required
+          ></textarea>
+        </div>
+        <div id="modal-estado-feedback" class="feedback oculto" role="alert"></div>
+        <div class="modal-actions">
+          <button id="btn-cancelar-modal-estado" type="button" class="btn-secondary">Cancelar</button>
+          <button id="btn-confirmar-modal-estado" type="submit" class="btn-primary">Confirmar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Extender Plazo (tope estricto 48h desde creación) -->
+  <div id="modal-extension" class="modal-backdrop oculto" role="dialog" aria-modal="true" aria-labelledby="modal-extension-titulo">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-extension-titulo">Extender Plazo de Vencimiento</h3>
+        <button id="btn-cerrar-modal-extension" type="button" class="btn-close" aria-label="Cerrar">×</button>
+      </div>
+      <div id="modal-extension-info" class="modal-ticket-info"></div>
+
+      <form id="form-modal-extension" class="form-stack" novalidate>
+        <div class="field">
+          <span class="field-label">Opciones rápidas dentro del tope de 48 h</span>
+          <div id="quick-ext-buttons" class="quick-ext-grid"></div>
+        </div>
+
+        <div class="field">
+          <label for="modal-ext-horas">Horas a extender (máximo permitido: <span id="modal-ext-max-horas">0</span> h)</label>
+          <input
+            id="modal-ext-horas"
+            type="number"
+            step="any"
+            min="0.01"
+            placeholder="Ej. 6 o 12"
+            style="padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); font-family: inherit;"
+            required
+          >
+          <span id="modal-ext-preview" class="field-hint"></span>
+        </div>
+
+        <div class="field">
+          <label for="modal-ext-nota">Nota de extensión (opcional)</label>
+          <input
+            id="modal-ext-nota"
+            type="text"
+            maxlength="300"
+            placeholder="Ej. Esperando respuesta de proveedor externo"
+          >
+        </div>
+
+        <div id="modal-extension-feedback" class="feedback oculto" role="alert"></div>
+        <div class="modal-actions">
+          <button id="btn-cancelar-modal-extension" type="button" class="btn-secondary">Cancelar</button>
+          <button id="btn-confirmar-modal-extension" type="submit" class="btn-primary">Aplicar Extensión</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Cambiar contraseña de usuario (Admin) -->
+  <div id="modal-clave-usuario" class="modal-backdrop oculto" role="dialog" aria-modal="true" aria-labelledby="modal-clave-usuario-titulo">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-clave-usuario-titulo">Restablecer Contraseña de Usuario</h3>
+        <button id="btn-cerrar-modal-clave-usuario" type="button" class="btn-close" aria-label="Cerrar">×</button>
+      </div>
+      <div id="modal-clave-usuario-info" class="modal-ticket-info"></div>
+
+      <form id="form-modal-clave-usuario" class="form-stack" novalidate>
+        <div>
+          <button id="btn-generar-clave-temp" type="button" class="btn-action btn-action-extender">
+            Generar clave temporal
+          </button>
+        </div>
+
+        <div class="field">
+          <label for="modal-user-pass">Nueva contraseña</label>
+          <input
+            id="modal-user-pass"
+            type="text"
+            minlength="6"
+            placeholder="Mínimo 6 caracteres"
+            autocomplete="off"
+            required
+          >
+        </div>
+
+        <div class="field">
+          <label for="modal-user-pass-confirm">Confirmar nueva contraseña</label>
+          <input
+            id="modal-user-pass-confirm"
+            type="text"
+            minlength="6"
+            placeholder="Repite la nueva contraseña"
+            autocomplete="off"
+            required
+          >
+        </div>
+
+        <div id="modal-clave-usuario-feedback" class="feedback oculto" role="alert"></div>
+        <div class="modal-actions">
+          <button id="btn-cancelar-modal-clave-usuario" type="button" class="btn-secondary">Cancelar</button>
+          <button id="btn-confirmar-modal-clave-usuario" type="submit" class="btn-primary">Guardar Contraseña</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Cambiar contraseña de Administración -->
+  <div id="modal-clave-admin" class="modal-backdrop oculto" role="dialog" aria-modal="true" aria-labelledby="modal-clave-admin-titulo">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-clave-admin-titulo">Cambiar Contraseña de Administración</h3>
+        <button id="btn-cerrar-modal-clave-admin" type="button" class="btn-close" aria-label="Cerrar">×</button>
+      </div>
+
+      <form id="form-modal-clave-admin" class="form-stack" novalidate>
+        <div class="field">
+          <label for="modal-admin-pass-actual">Contraseña actual</label>
+          <input
+            id="modal-admin-pass-actual"
+            type="password"
+            placeholder="Ingresa tu clave actual"
+            autocomplete="current-password"
+            required
+          >
+        </div>
+
+        <div class="field">
+          <label for="modal-admin-pass-nueva">Nueva contraseña de administración</label>
+          <input
+            id="modal-admin-pass-nueva"
+            type="password"
+            minlength="6"
+            placeholder="Mínimo 6 caracteres"
+            autocomplete="new-password"
+            required
+          >
+        </div>
+
+        <div class="field">
+          <label for="modal-admin-pass-confirm">Confirmar nueva contraseña</label>
+          <input
+            id="modal-admin-pass-confirm"
+            type="password"
+            minlength="6"
+            placeholder="Repite la nueva contraseña"
+            autocomplete="new-password"
+            required
+          >
+        </div>
+
+        <div id="modal-clave-admin-feedback" class="feedback oculto" role="alert"></div>
+        <div class="modal-actions">
+          <button id="btn-cancelar-modal-clave-admin" type="button" class="btn-secondary">Cancelar</button>
+          <button id="btn-confirmar-modal-clave-admin" type="submit" class="btn-primary">Actualizar Clave Admin</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script type="module" src="./src/ui/supportDashboard.js"></script>
+</body>
+</html>

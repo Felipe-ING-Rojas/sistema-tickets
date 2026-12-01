@@ -1,0 +1,254 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Sistema de Tickets · Portal de Usuario</title>
+  <link rel="stylesheet" href="./src/styles/main.css">
+</head>
+<body>
+  <!-- Pantalla bloqueante de acceso / registro inicial -->
+  <section id="pantalla-registro" class="registro-overlay oculto" aria-labelledby="titulo-registro">
+    <div class="registro-card">
+      <span class="registro-badge">Acceso seguro · Sistema de Tickets</span>
+      <h1 id="titulo-registro">Portal de Usuario</h1>
+      <p id="auth-subtitulo">
+        Registra tus datos y crea tu contraseña personal para generar tu código único (<code>USR-XXXXXX</code>),
+        o inicia sesión si ya tienes cuenta.
+      </p>
+
+      <div class="auth-tabs" role="tablist" aria-label="Modo de acceso">
+        <button id="tab-auth-registro" type="button" class="auth-tab activo" data-auth-tab="registro" role="tab" aria-selected="true">
+          Registrarme (Primer uso)
+        </button>
+        <button id="tab-auth-login" type="button" class="auth-tab" data-auth-tab="login" role="tab" aria-selected="false">
+          Iniciar Sesión
+        </button>
+      </div>
+
+      <!-- Formulario: Registro inicial -->
+      <form id="form-registro" class="form-stack" novalidate>
+        <div class="field">
+          <label for="reg-nombre">Nombre y Apellido</label>
+          <input
+            id="reg-nombre"
+            name="nombre_apellido"
+            type="text"
+            maxlength="120"
+            placeholder="Ej. Camila Rojas"
+            autocomplete="name"
+            required
+          >
+        </div>
+
+        <div class="field">
+          <label for="reg-area">Área de trabajo</label>
+          <input
+            id="reg-area"
+            name="area_trabajo"
+            type="text"
+            maxlength="120"
+            placeholder="Ej. Operaciones, Contabilidad, Bodega..."
+            autocomplete="off"
+            required
+          >
+          <span class="field-hint">Escribe libremente el nombre de tu área o departamento.</span>
+        </div>
+
+        <div class="field">
+          <label for="reg-password">Contraseña</label>
+          <input
+            id="reg-password"
+            name="password"
+            type="password"
+            minlength="6"
+            placeholder="Mínimo 6 caracteres"
+            autocomplete="new-password"
+            required
+          >
+        </div>
+
+        <div class="field">
+          <label for="reg-password-confirm">Confirmar contraseña</label>
+          <input
+            id="reg-password-confirm"
+            name="confirmar_password"
+            type="password"
+            minlength="6"
+            placeholder="Repite tu contraseña"
+            autocomplete="new-password"
+            required
+          >
+        </div>
+
+        <div id="registro-feedback" class="feedback oculto" role="alert"></div>
+
+        <button id="btn-registrar" type="submit" class="btn-primary">
+          Guardar y obtener código
+        </button>
+      </form>
+
+      <!-- Formulario: Iniciar sesión -->
+      <form id="form-login" class="form-stack oculto" novalidate>
+        <div class="field">
+          <label for="login-identificador">Código de usuario o Nombre y Apellido</label>
+          <input
+            id="login-identificador"
+            name="identificador"
+            type="text"
+            maxlength="120"
+            placeholder="Ej. USR-XXXXXX o Camila Rojas"
+            autocomplete="username"
+            required
+          >
+        </div>
+
+        <div class="field">
+          <label for="login-password">Contraseña</label>
+          <input
+            id="login-password"
+            name="password"
+            type="password"
+            placeholder="Ingresa tu contraseña"
+            autocomplete="current-password"
+            required
+          >
+          <span class="field-hint">
+            ¿Olvidaste tu contraseña? Indica tu Nombre y Área de trabajo al Administrador para que la restablezca.
+          </span>
+        </div>
+
+        <div id="login-feedback" class="feedback oculto" role="alert"></div>
+
+        <button id="btn-login" type="submit" class="btn-primary">
+          Ingresar a mis tickets
+        </button>
+      </form>
+    </div>
+  </section>
+
+  <!-- Portal principal de usuario (visible solo tras iniciar sesión) -->
+  <div id="portal-usuario" class="portal-shell oculto">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand-block">
+          <h1 class="brand-title">Portal de Soporte · Vista de Usuario</h1>
+          <span class="brand-subtitle">Seguimiento en tiempo real · Zona horaria America/Santiago</span>
+        </div>
+
+        <div class="topbar-meta">
+          <div class="user-pill" aria-label="Perfil activo">
+            <span id="ui-user-code" class="user-code">USR-XXXXXX</span>
+            <div class="user-details">
+              <span id="ui-user-name" class="user-name">—</span>
+              <span id="ui-user-area" class="user-area">—</span>
+            </div>
+            <button id="btn-copiar-codigo" type="button" class="btn-copiar" title="Copiar código único">
+              Copiar
+            </button>
+          </div>
+
+          <div id="ui-conn-pill" class="conn-pill local" role="status" aria-live="polite">
+            <span class="conn-dot" aria-hidden="true"></span>
+            <span id="ui-conn-text">Inicializando...</span>
+          </div>
+
+          <button id="btn-cerrar-sesion-usuario" type="button" class="btn-logout">
+            Cerrar sesión
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div id="banner-config" class="banner-config oculto" role="status">
+      <strong>Nota de configuración:</strong>
+      <span id="banner-config-texto"></span>
+    </div>
+
+    <main class="main-grid">
+      <!-- Formulario de nuevo ticket -->
+      <section class="panel" aria-labelledby="titulo-nuevo-ticket">
+        <div class="panel-header">
+          <div>
+            <h2 id="titulo-nuevo-ticket" class="panel-title">Nuevo Ticket</h2>
+            <p class="panel-subtitle">Se asociará automáticamente a tu código y área registrados.</p>
+          </div>
+        </div>
+
+        <form id="form-ticket" class="form-stack" novalidate>
+          <div class="field">
+            <label for="ticket-asunto">Asunto</label>
+            <input
+              id="ticket-asunto"
+              name="titulo"
+              type="text"
+              maxlength="200"
+              placeholder="Resumen breve del problema o solicitud"
+              required
+            >
+          </div>
+
+          <div class="field">
+            <label for="ticket-descripcion">Descripción</label>
+            <textarea
+              id="ticket-descripcion"
+              name="descripcion"
+              maxlength="4000"
+              placeholder="Detalla qué ocurre, dónde y desde cuándo..."
+              required
+            ></textarea>
+          </div>
+
+          <div class="field">
+            <span class="field-label">Prioridad</span>
+            <div class="priority-group" role="radiogroup" aria-label="Prioridad del ticket">
+              <label class="priority-option">
+                <input type="radio" name="prioridad" value="baja">
+                <span>Baja</span>
+              </label>
+              <label class="priority-option">
+                <input type="radio" name="prioridad" value="normal" checked>
+                <span>Normal</span>
+              </label>
+              <label class="priority-option">
+                <input type="radio" name="prioridad" value="alta">
+                <span>Alta</span>
+              </label>
+              <label class="priority-option">
+                <input type="radio" name="prioridad" value="urgente">
+                <span>Urgente</span>
+              </label>
+            </div>
+          </div>
+
+          <p class="sla-note">
+            Todo ticket nace en estado <strong>Pendiente</strong> con plazo de atención de 24 h
+            (extensible por soporte hasta un máximo de 48 h).
+          </p>
+
+          <div id="ticket-feedback" class="feedback oculto" role="status" aria-live="polite"></div>
+
+          <button id="btn-crear-ticket" type="submit" class="btn-primary">
+            Enviar Ticket
+          </button>
+        </form>
+      </section>
+
+      <!-- Historial de tickets en tiempo real -->
+      <section class="panel" aria-labelledby="titulo-historial">
+        <div class="panel-header">
+          <div>
+            <h2 id="titulo-historial" class="panel-title">Mi Historial de Tickets</h2>
+            <p id="historial-resumen" class="panel-subtitle">Cargando historial...</p>
+          </div>
+        </div>
+
+        <div id="historial-filtros" class="filter-tabs" aria-label="Filtrar historial por estado"></div>
+        <div id="historial-lista" class="ticket-list" aria-live="polite"></div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="./src/ui/userPortal.js"></script>
+</body>
+</html>

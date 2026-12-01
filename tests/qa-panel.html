@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Auditoría QA · Simulador de Casos Borde</title>
+  <link rel="stylesheet" href="../src/styles/main.css">
+  <style>
+    .qa-box {
+      max-width: 720px;
+      margin: 40px auto;
+      padding: 28px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-color);
+      border-radius: 16px;
+      box-shadow: var(--shadow-md);
+    }
+    .qa-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-top: 18px;
+    }
+  </style>
+</head>
+<body>
+  <main class="qa-box">
+    <span class="registro-badge">Auditor QA · Modo Local</span>
+    <h1 style="margin: 0 0 8px;">Simulador de Casos Borde (24 h / 48 h / Cambio de Día)</h1>
+    <p style="margin: 0 0 16px; color: var(--text-secondary);">
+      Inyecta en el almacenamiento local del navegador un ticket de ayer (&lt; 24 h) y un ticket vencido (&gt; 24 h)
+      sin borrar los tickets creados manualmente, para validar la migración automática tras las 00:00 y la regla de 24 h / 48 h.
+    </p>
+
+    <div class="qa-actions">
+      <button id="btn-sembrar-qa" type="button" class="btn-primary">
+        Sembrar Casos Borde QA
+      </button>
+      <a href="../soporte.html" class="btn-copiar" style="padding: 10px 16px; text-decoration: none;">
+        Ir al Panel de Soporte
+      </a>
+    </div>
+
+    <div id="qa-status" class="feedback oculto" style="margin-top: 16px;" role="status"></div>
+  </main>
+
+  <script type="module">
+    import { ESTADOS_TICKET, calcularFechasInicialesTicket } from '../src/utils/ticketRules.js';
+    import { notificarCambioLocal } from '../src/services/firebaseClient.js';
+
+    const CLAVE_TICKETS = 'sistema_tickets_local_tickets_v1';
+    const EVENTO_LOCAL = 'sistema_tickets_locales_actualizados';
+
+    document.getElementById('btn-sembrar-qa').addEventListener('click', () => {
+      const ahoraMs = Date.now();
+      const existentes = JSON.parse(localStorage.getItem(CLAVE_TICKETS) || '[]');
+      const filtrados = existentes.filter(
+        (t) => t?.ticket_id !== 'T-AYER-QA' && t?.ticket_id !== 'T-VENCIDO-QA'
+      );
+
+      // Calculamos horas transcurridas hoy en America/Santiago para garantizar que T-AYER-QA
+      // pertenezca al día calendario anterior y tenga < 24h de antigüedad.
+      const partes = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'America/Santiago',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23'
+      }).formatToParts(new Date(ahoraMs));
+      const mapa = Object.fromEntries(partes.filter((p) => p.type !== 'literal').map((p) => [p.type, Number(p.value)]));
+      const horasHoy = mapa.hour + mapa.minute / 60;
+      const creadoAyer = new Date(ahoraMs - (horasHoy + 2) * 3600 * 1000);
+      const fechasAyer = calcularFechasInicialesTicket(creadoAyer);
+
+      const creadoVencido = new Date(ahoraMs - 30 * 3600 * 1000);
+      const fechasVencido = calcularFechasInicialesTicket(creadoVencido);
+
+      const nuevos = [
+        {
+          ticket_id: 'T-AYER-QA',
+          user_id: 'USR-QA0001',
+          nombre_apellido: 'Pedro QA',
+          area_trabajo: 'Bodega',
+          titulo: 'Ticket de Ayer',
+          descripcion: 'Creado ayer antes de medianoche para validar migración a Pendientes.',
+          prioridad: 'normal',
+          estado: ESTADOS_TICKET.PENDIENTE,
+          creado_en: fechasAyer.creado_en.toISOString(),
+          vence_en: fechasAyer.vence_en.toISOString(),
+          limite_maximo_en: fechasAyer.limite_maximo_en.toISOString(),
+          extensiones_count: 0,
+          ultima_extension_en: null,
+          primera_respuesta_en: null,
+          resuelto_en: null,
+          nota_resolucion: null,
+          actualizado_en: fechasAyer.creado_en.toISOString()
+        },
+        {
+          ticket_id: 'T-VENCIDO-QA',
+          user_id: 'USR-QA0002',
+          nombre_apellido: 'Ana QA',
+          area_trabajo: 'Finanzas',
+          titulo: 'Ticket Vencido >24h',
+          descripcion: 'Lleva 30 horas abierto para validar alerta >24h y tope de extensión 48h.',
+          prioridad: 'urgente',
+          estado: ESTADOS_TICKET.PENDIENTE,
+          creado_en: fechasVencido.creado_en.toISOString(),
+          vence_en: fechasVencido.vence_en.toISOString(),
+          limite_maximo_en: fechasVencido.limite_maximo_en.toISOString(),
+          extensiones_count: 0,
+          ultima_extension_en: null,
+          primera_respuesta_en: null,
+          resuelto_en: null,
+          nota_resolucion: null,
+          actualizado_en: fechasVencido.creado_en.toISOString()
+        },
+        ...filtrados
+      ];
+
+      localStorage.setItem(CLAVE_TICKETS, JSON.stringify(nuevos));
+      notificarCambioLocal(EVENTO_LOCAL, { total: nuevos.length });
+
+      const statusEl = document.getElementById('qa-status');
+      statusEl.className = 'feedback success';
+      statusEl.textContent = `Sembrados T-AYER-QA y T-VENCIDO-QA correctamente. Total en almacenamiento local: ${nuevos.length} ticket(s).`;
+    });
+  </script>
+</body>
+</html>
