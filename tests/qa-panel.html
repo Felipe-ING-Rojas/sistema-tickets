@@ -45,8 +45,8 @@
   </main>
 
   <script type="module">
-    import { ESTADOS_TICKET, calcularFechasInicialesTicket } from '../src/utils/ticketRules.js';
-    import { notificarCambioLocal } from '../src/services/firebaseClient.js';
+    import { ESTADOS_TICKET, calcularFechasInicialesTicket } from '../src/modules/tickets/ticketRules.js';
+    import { notificarCambioLocal } from '../src/core/firebaseClient.js';
 
     const CLAVE_TICKETS = 'sistema_tickets_local_tickets_v1';
     const EVENTO_LOCAL = 'sistema_tickets_locales_actualizados';

@@ -1,17 +1,20 @@
 /**
- * Cliente unificado de Firebase / Cloud Firestore con detección segura de configuración
- * y fallback explícito a almacenamiento local si aún no existe `firebase-config.js`.
+ * Cliente unificado de Firebase / Cloud Firestore + Auth anónima silenciosa
+ * con detección segura de configuración y fallback explícito a almacenamiento local.
  */
 
 import { COLECCIONES, soporteConfig as soporteConfigEjemplo } from '../../firebase-config.example.js';
 
-const FIRESTORE_CDN_URL = 'https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js';
+const FIREBASE_VERSION = '11.0.2';
+const FIRESTORE_CDN_URL = `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-firestore.js`;
+const AUTH_CDN_URL = `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-auth.js`;
 const CANAL_LOCAL = 'sistema_tickets_sync_v1';
 
 export { COLECCIONES };
 
 let contextoPromesa = null;
 let canalBroadcast = null;
+let authIntentado = false;
 
 function obtenerCanalBroadcast() {
   if (!canalBroadcast && typeof globalThis.BroadcastChannel === 'function') {
@@ -87,15 +90,36 @@ function esConfigPlaceholder(config) {
 }
 
 /**
- * Inicializa y retorna el contexto de datos (`firebase` o `local`).
+ * Ejecuta `signInAnonymously` de forma silenciosa y no bloqueante si Firebase Auth
+ * está disponible y habilitado en el proyecto.
  *
- * @returns {Promise<{
- *   modo: 'firebase' | 'local',
- *   db: object | null,
- *   firestore: object | null,
- *   offlineHabilitado: boolean,
- *   motivoLocal: string | null
- * }>}
+ * @param {object} app
+ * @returns {Promise<{ uid: string | null, disponible: boolean }>}
+ */
+async function iniciarAuthAnonimaSilenciosa(app) {
+  if (!app || authIntentado) {
+    return { uid: null, disponible: false };
+  }
+  authIntentado = true;
+
+  try {
+    const { getAuth, signInAnonymously } = await import(AUTH_CDN_URL);
+    const auth = getAuth(app);
+    if (auth.currentUser?.uid) {
+      return { uid: auth.currentUser.uid, disponible: true };
+    }
+    const cred = await signInAnonymously(auth);
+    return { uid: cred?.user?.uid || null, disponible: true };
+  } catch (error) {
+    // Silencioso: si Auth Anónimo aún no está habilitado en consola o no hay red,
+    // no interrumpe la operación ni la persistencia offline de Firestore.
+    console.debug('[Firebase Auth] Sesión anónima omitida:', error?.code || error?.message || error);
+    return { uid: null, disponible: false };
+  }
+}
+
+/**
+ * Inicializa y retorna el contexto de datos (`firebase` o `local`).
  */
 export async function obtenerContextoDatos() {
   if (contextoPromesa) {
@@ -112,8 +136,10 @@ export async function obtenerContextoDatos() {
       if (esConfigPlaceholder(moduloConfig.firebaseConfig)) {
         return {
           modo: 'local',
+          app: null,
           db: null,
           firestore: null,
+          authUid: null,
           offlineHabilitado: true,
           claveSoporte,
           usaClaveEjemplo: claveSoporte === soporteConfigEjemplo.claveAcceso,
@@ -121,25 +147,32 @@ export async function obtenerContextoDatos() {
         };
       }
 
-      const [{ db, offlineHabilitado }, firestore] = await Promise.all([
+      const [{ app, db, offlineHabilitado }, firestore] = await Promise.all([
         Promise.resolve(moduloConfig.inicializarFirebase(moduloConfig.firebaseConfig)),
         import(FIRESTORE_CDN_URL)
       ]);
 
+      // Dispara Auth anónima silenciosa en segundo plano sin bloquear el arranque offline
+      const authPromise = iniciarAuthAnonimaSilenciosa(app);
+
       return {
         modo: 'firebase',
+        app,
         db,
         firestore,
+        authPromise,
         offlineHabilitado,
         claveSoporte,
         usaClaveEjemplo: claveSoporte === soporteConfigEjemplo.claveAcceso,
         motivoLocal: null
       };
-    } catch (error) {
+    } catch {
       return {
         modo: 'local',
+        app: null,
         db: null,
         firestore: null,
+        authUid: null,
         offlineHabilitado: true,
         claveSoporte: soporteConfigEjemplo.claveAcceso,
         usaClaveEjemplo: true,

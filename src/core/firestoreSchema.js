@@ -7,13 +7,14 @@
 import {
   ESTADOS_TICKET,
   ESTADOS_VALIDOS,
+  ETAPAS_KANBAN,
   PRIORIDADES_TICKET,
   PRIORIDADES_VALIDAS,
   calcularFechasInicialesTicket,
   esCodigoUsuarioValido,
   generarCodigoUsuario,
   validarRegistroUsuario
-} from '../utils/ticketRules.js';
+} from '../modules/tickets/ticketRules.js';
 
 export const ESQUEMA_COLECCIONES = Object.freeze({
   usuarios: {
@@ -156,6 +157,7 @@ export function construirDocumentoTicket(
     descripcion: descripcionLimpia,
     prioridad: prioridadLimpia,
     estado: ESTADOS_TICKET.PENDIENTE,
+    etapa_operativa: ETAPAS_KANBAN.ABIERTO,
     creado_en: convertirTimestamp(fechas.creado_en),
     vence_en: convertirTimestamp(fechas.vence_en),
     limite_maximo_en: convertirTimestamp(fechas.limite_maximo_en),
@@ -164,6 +166,15 @@ export function construirDocumentoTicket(
     primera_respuesta_en: null,
     resuelto_en: null,
     nota_resolucion: null,
+    historial_eventos: [
+      {
+        tipo: 'creacion',
+        etapa: ETAPAS_KANBAN.ABIERTO,
+        autor: validacionUsuario.datosLimpios.nombre_apellido,
+        detalle: 'Ticket creado en portal de clientes.',
+        fecha: fechas.creado_en.toISOString()
+      }
+    ],
     actualizado_en: convertirTimestamp(fechas.creado_en)
   };
 }

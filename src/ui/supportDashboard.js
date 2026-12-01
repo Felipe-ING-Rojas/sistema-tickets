@@ -1,38 +1,52 @@
 /**
- * Controlador del Panel de Soporte:
- * - Protección de acceso básica mediante clave configurable (`soporteConfig.claveAcceso`).
- * - Alerta prioritaria al ingresar si existen tickets pendientes vencidos (> 24 h).
- * - Navegación lateral: Inicio (Home), Tickets Nuevos (Hoy), Pendientes (ordenados por urgencia)
- *   e Historial General.
- * - Acciones: Resolver, Rechazar, Anular (comentario obligatorio) y Extender plazo (tope estricto 48 h).
+ * Controlador del Workspace Interno SaaS (`soporte.html`):
+ * - Autenticación con hash SHA-256 (Web Crypto API) y compatibilidad inicial `SOPORTE-2026`.
+ * - App Shell: Sidebar colapsable (Dashboard, Tickets, Clientes CRM, Operaciones ERP, Configuración)
+ *   + Topbar con buscador rápido global (Ctrl+K), estado Cloud Firestore / Modo Local y Exportación CSV.
+ * - Módulo de Tickets con Vista Dual (Tabla / Tablero Kanban con drag & drop + selector rápido),
+ *   Drawer lateral de detalle con línea de tiempo y Plantillas de Respuesta Rápida.
  */
 
-import { obtenerContextoDatos } from '../services/firebaseClient.js';
-import {
-  cambiarEstadoTicketSoporte,
-  escucharTodosLosTickets,
-  extenderPlazoTicketSoporte
-} from '../services/ticketService.js';
+import { obtenerContextoDatos } from '../core/firebaseClient.js';
 import {
   actualizarPasswordUsuarioPorAdmin,
   escucharTodosLosUsuarios,
   guardarPasswordAdmin,
   obtenerEstadoPasswordAdmin,
   verificarPasswordAdmin
-} from '../services/userService.js';
+} from '../core/userService.js';
+import { renderizarGraficoAreas, renderizarGraficoEstadoSvg } from '../modules/tickets/ticketCharts.js';
 import {
   ESTADOS_TICKET,
-  MS_POR_HORA,
+  ETAPAS_KANBAN,
   ZONA_HORARIA_OBJETIVO,
   calcularExtensionPlazo,
   calcularMetricasMensuales,
   clasificarTicketsSoporte,
+  esTicketDeHoy,
+  esTicketPendienteDiaAnterior,
   evaluarEstadoPlazoTicket,
   formatearDuracion,
-  normalizarFechaOpcional
-} from '../utils/ticketRules.js';
+  generarCsvTickets,
+  normalizarFechaOpcional,
+  obtenerClaveDiaSantiago,
+  obtenerEtapaOperativaTicket,
+  obtenerEtiquetaEstadoTicket
+} from '../modules/tickets/ticketRules.js';
+import {
+  agregarComentarioTicket,
+  cambiarEstadoTicketSoporte,
+  cambiarEtapaKanbanTicket,
+  escucharTodosLosTickets,
+  extenderPlazoTicketSoporte,
+  guardarPlantillasRespuesta,
+  obtenerLineaTiempoTicket,
+  obtenerPlantillasRespuesta,
+  restablecerPlantillasPorDefecto
+} from '../modules/tickets/ticketService.js';
 
 const CLAVE_SESION_SOPORTE = 'sistema_tickets_soporte_auth_v1';
+const CLAVE_SIDEBAR_COLAPSADA = 'sistema_tickets_sidebar_colapsada_v1';
 
 const PESO_PRIORIDAD = Object.freeze({
   urgente: 4,
@@ -41,19 +55,42 @@ const PESO_PRIORIDAD = Object.freeze({
   baja: 1
 });
 
-const ETIQUETAS_ESTADO = Object.freeze({
-  [ESTADOS_TICKET.PENDIENTE]: 'Pendiente',
-  [ESTADOS_TICKET.RESUELTO]: 'Resuelto',
-  [ESTADOS_TICKET.RECHAZADO]: 'Rechazado',
-  [ESTADOS_TICKET.NULO]: 'Nulo'
-});
-
 const ETIQUETAS_PRIORIDAD = Object.freeze({
   baja: 'Baja',
-  normal: 'Normal',
+  normal: 'Media',
   alta: 'Alta',
   urgente: 'Urgente'
 });
+
+const META_VISTAS = Object.freeze({
+  dashboard: {
+    titulo: 'Dashboard',
+    subtitulo: 'Resumen operativo mensual y cumplimiento SLA (America/Santiago)'
+  },
+  tickets: {
+    titulo: 'Tickets · Mesa de Ayuda',
+    subtitulo: 'Gestión operativa en Tabla o Tablero Kanban con alertas 24 h / 48 h'
+  },
+  crm: {
+    titulo: 'Clientes (CRM)',
+    subtitulo: 'Directorio activo de solicitantes · Módulo CRM completo en Fase 2'
+  },
+  erp: {
+    titulo: 'Operaciones e Inventario (ERP)',
+    subtitulo: 'Vista previa modular · Próximamente en Fase 3'
+  },
+  configuracion: {
+    titulo: 'Configuración',
+    subtitulo: 'Seguridad SHA-256, plantillas de respuesta rápida y estado del motor'
+  }
+});
+
+const COLUMNAS_KANBAN = Object.freeze([
+  { id: ETAPAS_KANBAN.ABIERTO, titulo: 'Abierto' },
+  { id: ETAPAS_KANBAN.EN_PROCESO, titulo: 'En Proceso' },
+  { id: ETAPAS_KANBAN.ESPERANDO_CLIENTE, titulo: 'Esperando Cliente' },
+  { id: ETAPAS_KANBAN.RESUELTO, titulo: 'Resuelto' }
+]);
 
 const FORMATEADOR_FECHA_CL = new Intl.DateTimeFormat('es-CL', {
   timeZone: ZONA_HORARIA_OBJETIVO,
@@ -67,15 +104,21 @@ const FORMATEADOR_FECHA_CL = new Intl.DateTimeFormat('es-CL', {
 
 const estadoPanel = {
   autenticado: false,
-  vistaActual: 'home',
-  tickets: [],
-  usuarios: [],
-  modoDatos: 'local',
-  metadata: { fromCache: false, hasPendingWrites: false },
-  filtroHistorial: 'todos',
-  busquedaHistorial: '',
+  vistaActual: 'dashboard',
+  vistaTickets: 'tabla', // 'tabla' | 'kanban'
+  alcanceTickets: 'todos', // 'todos' | 'hoy' | 'anteriores' | 'vencidos'
+  filtroEtapa: 'todas',
+  filtroPrioridad: 'todas',
+  filtroArea: 'todas',
+  busquedaGlobal: '',
   busquedaUsuarioNombre: '',
   busquedaUsuarioArea: '',
+  tickets: [],
+  usuarios: [],
+  plantillas: [],
+  ticketDetalleId: null,
+  modoDatos: 'local',
+  metadata: { fromCache: false, hasPendingWrites: false },
   desuscribirListener: null,
   desuscribirUsuarios: null,
   intervaloReloj: null,
@@ -93,16 +136,21 @@ function capturarElementos() {
   dom.inputClave = document.getElementById('soporte-clave');
   dom.hintEjemplo = document.getElementById('acceso-hint-ejemplo');
   dom.feedbackAcceso = document.getElementById('acceso-feedback');
-  dom.btnCambiarClaveAdmin = document.getElementById('btn-cambiar-clave-admin');
+
+  dom.btnSidebarCollapse = document.getElementById('btn-sidebar-collapse');
+  dom.btnMobileMenu = document.getElementById('btn-mobile-menu');
+  dom.sidebarMobileBackdrop = document.getElementById('sidebar-mobile-backdrop');
   dom.btnBloquear = document.getElementById('btn-bloquear-soporte');
 
   dom.navItems = document.querySelectorAll('.nav-item[data-vista]');
-  dom.badgeNuevos = document.getElementById('badge-nav-nuevos');
   dom.badgePendientes = document.getElementById('badge-nav-pendientes');
   dom.badgeVencidos = document.getElementById('badge-nav-vencidos');
-  dom.badgeHistorial = document.getElementById('badge-nav-historial');
   dom.badgeUsuarios = document.getElementById('badge-nav-usuarios');
 
+  dom.topbarTitle = document.getElementById('topbar-view-title');
+  dom.topbarSubtitle = document.getElementById('topbar-view-subtitle');
+  dom.globalSearch = document.getElementById('global-search-input');
+  dom.btnTopbarExportCsv = document.getElementById('btn-topbar-export-csv');
   dom.pillConexion = document.getElementById('soporte-conn-pill');
   dom.textoConexion = document.getElementById('soporte-conn-text');
   dom.bannerConfig = document.getElementById('soporte-banner-config');
@@ -114,33 +162,72 @@ function capturarElementos() {
   dom.btnIrPendientesAlerta = document.getElementById('btn-ir-pendientes-alerta');
 
   dom.vistas = {
-    home: document.getElementById('vista-home'),
-    nuevos: document.getElementById('vista-nuevos'),
-    pendientes: document.getElementById('vista-pendientes'),
-    historial: document.getElementById('vista-historial'),
-    usuarios: document.getElementById('vista-usuarios')
+    dashboard: document.getElementById('vista-dashboard'),
+    tickets: document.getElementById('vista-tickets'),
+    crm: document.getElementById('vista-crm'),
+    erp: document.getElementById('vista-erp'),
+    configuracion: document.getElementById('vista-configuracion')
   };
 
-  dom.homePeriodoTexto = document.getElementById('home-periodo-texto');
   dom.homeMetricsGrid = document.getElementById('home-metrics-grid');
   dom.homeSlaGrid = document.getElementById('home-sla-grid');
   dom.homeChartsGrid = document.getElementById('home-charts-grid');
 
-  dom.listaNuevos = document.getElementById('lista-nuevos');
-  dom.listaPendientes = document.getElementById('lista-pendientes');
-  dom.buscarHistorial = document.getElementById('historial-buscar');
-  dom.filtrosHistorial = document.getElementById('soporte-historial-filtros');
-  dom.listaHistorial = document.getElementById('lista-historial-soporte');
+  // Vista Tickets
+  dom.ticketsScopeTabs = document.getElementById('tickets-scope-tabs');
+  dom.btnVistaTabla = document.getElementById('btn-vista-tabla');
+  dom.btnVistaKanban = document.getElementById('btn-vista-kanban');
+  dom.btnTicketsExportCsv = document.getElementById('btn-tickets-export-csv');
+  dom.filtroEtapa = document.getElementById('filtro-ticket-etapa');
+  dom.filtroPrioridad = document.getElementById('filtro-ticket-prioridad');
+  dom.filtroArea = document.getElementById('filtro-ticket-area');
+  dom.ticketsResultadosCount = document.getElementById('tickets-resultados-count');
+  dom.ticketsFeedback = document.getElementById('tickets-feedback');
+  dom.ticketsTablaWrap = document.getElementById('tickets-tabla-wrap');
+  dom.ticketsTablaBody = document.getElementById('tickets-tabla-body');
+  dom.ticketsKanbanWrap = document.getElementById('tickets-kanban-wrap');
 
+  // Vista CRM
+  dom.crmResumenGrid = document.getElementById('crm-resumen-grid');
   dom.buscarUsuarioNombre = document.getElementById('usuarios-buscar-nombre');
   dom.buscarUsuarioArea = document.getElementById('usuarios-buscar-area');
   dom.feedbackUsuarios = document.getElementById('usuarios-feedback');
   dom.listaUsuarios = document.getElementById('lista-usuarios-soporte');
 
-  // Modal Estado (Resolver / Rechazar / Anular)
+  // Vista Configuración
+  dom.configAdminEstado = document.getElementById('config-admin-estado');
+  dom.configMotorInfo = document.getElementById('config-motor-info');
+  dom.btnCambiarClaveAdmin = document.getElementById('btn-cambiar-clave-admin');
+  dom.listaPlantillasConfig = document.getElementById('lista-plantillas-config');
+  dom.formNuevaPlantilla = document.getElementById('form-nueva-plantilla');
+  dom.inputPlantillaTitulo = document.getElementById('plantilla-titulo');
+  dom.inputPlantillaTexto = document.getElementById('plantilla-texto');
+  dom.plantillasFeedback = document.getElementById('plantillas-feedback');
+  dom.btnRestablecerPlantillas = document.getElementById('btn-restablecer-plantillas');
+
+  // Drawer Detalle
+  dom.drawerDetalle = document.getElementById('drawer-ticket-detalle');
+  dom.btnCerrarDrawer = document.getElementById('btn-cerrar-drawer');
+  dom.drawerTicketId = document.getElementById('drawer-ticket-id');
+  dom.drawerTicketTitulo = document.getElementById('drawer-ticket-titulo');
+  dom.drawerTicketBadges = document.getElementById('drawer-ticket-badges');
+  dom.drawerTicketDesc = document.getElementById('drawer-ticket-desc');
+  dom.drawerTicketMeta = document.getElementById('drawer-ticket-meta');
+  dom.drawerSelectEtapa = document.getElementById('drawer-select-etapa');
+  dom.drawerActionButtons = document.getElementById('drawer-action-buttons');
+  dom.drawerTemplateChips = document.getElementById('drawer-template-chips');
+  dom.formDrawerComentario = document.getElementById('form-drawer-comentario');
+  dom.drawerComentarioInput = document.getElementById('drawer-comentario-input');
+  dom.drawerFeedback = document.getElementById('drawer-feedback');
+  dom.btnDrawerComentar = document.getElementById('btn-drawer-comentar');
+  dom.btnDrawerResolverConNota = document.getElementById('btn-drawer-resolver-con-nota');
+  dom.drawerTimeline = document.getElementById('drawer-timeline');
+
+  // Modales
   dom.modalEstado = document.getElementById('modal-estado');
   dom.modalEstadoTitulo = document.getElementById('modal-estado-titulo');
   dom.modalEstadoInfo = document.getElementById('modal-estado-info');
+  dom.modalEstadoTemplates = document.getElementById('modal-estado-templates');
   dom.formModalEstado = document.getElementById('form-modal-estado');
   dom.inputNotaResolucion = document.getElementById('modal-nota-resolucion');
   dom.feedbackModalEstado = document.getElementById('modal-estado-feedback');
@@ -148,7 +235,6 @@ function capturarElementos() {
   dom.btnCerrarModalEstado = document.getElementById('btn-cerrar-modal-estado');
   dom.btnCancelarModalEstado = document.getElementById('btn-cancelar-modal-estado');
 
-  // Modal Extensión (Tope 48h)
   dom.modalExtension = document.getElementById('modal-extension');
   dom.modalExtensionInfo = document.getElementById('modal-extension-info');
   dom.formModalExtension = document.getElementById('form-modal-extension');
@@ -162,7 +248,6 @@ function capturarElementos() {
   dom.btnCerrarModalExtension = document.getElementById('btn-cerrar-modal-extension');
   dom.btnCancelarModalExtension = document.getElementById('btn-cancelar-modal-extension');
 
-  // Modal Cambiar Clave Usuario
   dom.modalClaveUsuario = document.getElementById('modal-clave-usuario');
   dom.modalClaveUsuarioInfo = document.getElementById('modal-clave-usuario-info');
   dom.formModalClaveUsuario = document.getElementById('form-modal-clave-usuario');
@@ -174,7 +259,6 @@ function capturarElementos() {
   dom.btnCerrarModalClaveUsuario = document.getElementById('btn-cerrar-modal-clave-usuario');
   dom.btnCancelarModalClaveUsuario = document.getElementById('btn-cancelar-modal-clave-usuario');
 
-  // Modal Cambiar Clave Admin
   dom.modalClaveAdmin = document.getElementById('modal-clave-admin');
   dom.formModalClaveAdmin = document.getElementById('form-modal-clave-admin');
   dom.inputAdminPassActual = document.getElementById('modal-admin-pass-actual');
@@ -211,6 +295,21 @@ function mostrarFeedback(elemento, tipo, mensaje) {
   elemento.textContent = mensaje;
 }
 
+function construirBadgeSla(ticket, ahora) {
+  if (ticket?.estado !== ESTADOS_TICKET.PENDIENTE) {
+    return `<span class="badge badge-etapa-${escaparHtml(obtenerEtapaOperativaTicket(ticket))}">${escaparHtml(obtenerEtiquetaEstadoTicket(ticket))}</span>`;
+  }
+  const evalPlazo = evaluarEstadoPlazoTicket(ticket, ahora);
+  const abierto = formatearDuracion(ahora.getTime() - evalPlazo.creadoEn.getTime());
+  if (evalPlazo.estaVencido24h) {
+    return `<span class="badge badge-sla-vencido">Vencido (&gt;24h) · ${escaparHtml(abierto)}</span>`;
+  }
+  if (evalPlazo.horasRestantesParaVencer <= 4) {
+    return `<span class="badge badge-sla-proximo">Por vencer · ${escaparHtml(abierto)}</span>`;
+  }
+  return `<span class="badge badge-sla-ok">En plazo · ${escaparHtml(abierto)}</span>`;
+}
+
 function actualizarIndicadorConexion() {
   if (!dom.pillConexion || !dom.textoConexion) return;
   const enLinea = typeof navigator === 'undefined' ? true : navigator.onLine;
@@ -218,13 +317,13 @@ function actualizarIndicadorConexion() {
 
   if (estadoPanel.modoDatos === 'local') {
     dom.pillConexion.classList.add('local');
-    dom.textoConexion.textContent = 'Modo local temporal';
+    dom.textoConexion.textContent = 'Modo Local';
     return;
   }
 
   if (!enLinea) {
     dom.pillConexion.classList.add('offline');
-    dom.textoConexion.textContent = 'Sin conexión · Cola offline';
+    dom.textoConexion.textContent = 'Sin conexión · Offline';
     return;
   }
 
@@ -235,42 +334,72 @@ function actualizarIndicadorConexion() {
   }
 
   dom.pillConexion.classList.add('online');
-  dom.textoConexion.textContent = 'En línea · Tiempo real';
+  dom.textoConexion.textContent = 'Cloud Firestore';
 }
 
-function ordenarPendientesPorUrgencia(ticketsPendientes, ahora) {
-  return [...ticketsPendientes].sort((a, b) => {
-    const evalA = evaluarEstadoPlazoTicket(a, ahora);
-    const evalB = evaluarEstadoPlazoTicket(b, ahora);
+function ordenarTicketsOperativos(lista, ahora) {
+  return [...lista].sort((a, b) => {
+    const pendA = a?.estado === ESTADOS_TICKET.PENDIENTE;
+    const pendB = b?.estado === ESTADOS_TICKET.PENDIENTE;
+    if (pendA !== pendB) return pendA ? -1 : 1;
 
-    // 1. Vencidos (> 24h) primero
-    if (evalA.estaVencido24h !== evalB.estaVencido24h) {
-      return evalA.estaVencido24h ? -1 : 1;
+    if (pendA && pendB) {
+      const evalA = evaluarEstadoPlazoTicket(a, ahora);
+      const evalB = evaluarEstadoPlazoTicket(b, ahora);
+      if (evalA.estaVencido24h !== evalB.estaVencido24h) {
+        return evalA.estaVencido24h ? -1 : 1;
+      }
+      const pesoA = PESO_PRIORIDAD[a?.prioridad] || 2;
+      const pesoB = PESO_PRIORIDAD[b?.prioridad] || 2;
+      if (pesoA !== pesoB) return pesoB - pesoA;
+      return evalA.venceEn.getTime() - evalB.venceEn.getTime();
     }
 
-    // 2. Superaron 24h desde creación primero
-    const sup24A = evalA.horasTranscurridasDesdeCreacion > 24;
-    const sup24B = evalB.horasTranscurridasDesdeCreacion > 24;
-    if (sup24A !== sup24B) {
-      return sup24A ? -1 : 1;
-    }
-
-    // 3. Prioridad declarada (urgente > alta > normal > baja)
-    const pesoA = PESO_PRIORIDAD[a?.prioridad] || 2;
-    const pesoB = PESO_PRIORIDAD[b?.prioridad] || 2;
-    if (pesoA !== pesoB) {
-      return pesoB - pesoA;
-    }
-
-    // 4. Vencimiento más próximo o más atrasado primero
-    const diffVence = evalA.venceEn.getTime() - evalB.venceEn.getTime();
-    if (diffVence !== 0) {
-      return diffVence;
-    }
-
-    // 5. Más antiguo primero
-    return evalA.creadoEn.getTime() - evalB.creadoEn.getTime();
+    const msA = normalizarFechaOpcional(a?.creado_en)?.getTime() ?? 0;
+    const msB = normalizarFechaOpcional(b?.creado_en)?.getTime() ?? 0;
+    return msB - msA;
   });
+}
+
+function obtenerTicketsFiltrados(ahora = new Date()) {
+  const texto = estadoPanel.busquedaGlobal.trim().toLowerCase();
+
+  const filtrados = estadoPanel.tickets.filter((t) => {
+    if (estadoPanel.alcanceTickets === 'hoy' && !esTicketDeHoy(t, ahora)) {
+      return false;
+    }
+    if (estadoPanel.alcanceTickets === 'anteriores' && !esTicketPendienteDiaAnterior(t, ahora)) {
+      return false;
+    }
+    if (estadoPanel.alcanceTickets === 'vencidos') {
+      const evalPlazo = evaluarEstadoPlazoTicket(t, ahora);
+      if (!evalPlazo.estaVencido24h) return false;
+    }
+
+    const etapa = obtenerEtapaOperativaTicket(t);
+    if (estadoPanel.filtroEtapa !== 'todas' && etapa !== estadoPanel.filtroEtapa) {
+      return false;
+    }
+
+    const prioridad = t?.prioridad || 'normal';
+    if (estadoPanel.filtroPrioridad !== 'todas' && prioridad !== estadoPanel.filtroPrioridad) {
+      return false;
+    }
+
+    const area = String(t?.area_trabajo || '').trim();
+    if (estadoPanel.filtroArea !== 'todas' && area.toLowerCase() !== estadoPanel.filtroArea.toLowerCase()) {
+      return false;
+    }
+
+    if (texto) {
+      const pajar = `${t.ticket_id} ${t.user_id} ${t.nombre_apellido} ${t.area_trabajo} ${t.titulo} ${t.descripcion} ${t.nota_resolucion || ''}`.toLowerCase();
+      if (!pajar.includes(texto)) return false;
+    }
+
+    return true;
+  });
+
+  return ordenarTicketsOperativos(filtrados, ahora);
 }
 
 function renderizarAlertaVencidos(vencidos24h, ahora) {
@@ -297,7 +426,7 @@ function renderizarAlertaVencidos(vencidos24h, ahora) {
             <span>${escaparHtml(ticket.nombre_apellido)} (${escaparHtml(ticket.area_trabajo)}) · Abierto: ${escaparHtml(tiempoAbierto)}</span>
           </div>
           <button type="button" class="btn-action btn-action-extender" data-alerta-ticket="${escaparHtml(ticket.ticket_id)}">
-            Gestionar
+            Abrir
           </button>
         </div>
       `;
@@ -305,158 +434,18 @@ function renderizarAlertaVencidos(vencidos24h, ahora) {
     .join('');
 }
 
-const COLORES_ESTADO_GRAFICO = Object.freeze({
-  [ESTADOS_TICKET.PENDIENTE]: '#f59e0b',
-  [ESTADOS_TICKET.RESUELTO]: '#16a34a',
-  [ESTADOS_TICKET.RECHAZADO]: '#dc2626',
-  [ESTADOS_TICKET.NULO]: '#64748b'
-});
-
-function renderizarGraficoEstadoSvg(distribucion) {
-  const total = distribucion.reduce((acc, item) => acc + item.cantidad, 0);
-  const radio = 60;
-  const circunferencia = 2 * Math.PI * radio;
-
-  let acumulado = 0;
-  const segmentos =
-    total > 0
-      ? distribucion
-          .filter((item) => item.cantidad > 0)
-          .map((item) => {
-            const fraccion = item.cantidad / total;
-            const largo = fraccion * circunferencia;
-            const offset = -acumulado;
-            acumulado += largo;
-            return `<circle
-              cx="85"
-              cy="85"
-              r="${radio}"
-              fill="none"
-              stroke="${COLORES_ESTADO_GRAFICO[item.estado]}"
-              stroke-width="22"
-              stroke-dasharray="${largo.toFixed(2)} ${circunferencia.toFixed(2)}"
-              stroke-dashoffset="${offset.toFixed(2)}"
-              transform="rotate(-90 85 85)"
-            />`;
-          })
-          .join('')
-      : '';
-
-  const leyenda = distribucion
-    .map((item) => {
-      const pct = total > 0 ? ((item.cantidad / total) * 100).toFixed(1) : '0.0';
-      return `
-        <div class="legend-row">
-          <span class="legend-name">
-            <span class="legend-swatch" style="background: ${COLORES_ESTADO_GRAFICO[item.estado]};"></span>
-            <span>${escaparHtml(item.etiqueta)}</span>
-          </span>
-          <span class="legend-val">
-            ${item.cantidad} <span class="legend-pct">(${pct}%)</span>
-          </span>
-        </div>
-      `;
-    })
-    .join('');
-
-  return `
-    <article class="chart-card" id="chart-por-estado">
-      <div class="chart-header">
-        <h3>Tickets por Estado</h3>
-        <span>Mes actual + pendientes activos</span>
-      </div>
-      <div class="donut-wrap">
-        <svg class="donut-svg" viewBox="0 0 170 170" role="img" aria-label="Gráfico de tickets por estado">
-          <circle cx="85" cy="85" r="${radio}" fill="none" stroke="#e2e8f0" stroke-width="22" />
-          ${segmentos}
-          <text x="85" y="82" text-anchor="middle" class="donut-center-num">${total}</text>
-          <text x="85" y="100" text-anchor="middle" class="donut-center-label">Tickets</text>
-        </svg>
-        <div class="chart-legend">${leyenda}</div>
-      </div>
-    </article>
-  `;
-}
-
-function renderizarGraficoAreas(distribucionAreas) {
-  if (!distribucionAreas.length) {
-    return `
-      <article class="chart-card" id="chart-por-area">
-        <div class="chart-header">
-          <h3>Tickets por Área de Trabajo</h3>
-          <span>Sin actividad registrada</span>
-        </div>
-        <div class="empty-state" style="padding: 24px 14px;">
-          <strong>Sin datos por área</strong>
-          <span>Aún no hay tickets en el mes actual ni pendientes activos.</span>
-        </div>
-      </article>
-    `;
-  }
-
-  const maxTotal = Math.max(...distribucionAreas.map((a) => a.total), 1);
-
-  const filas = distribucionAreas
-    .map((item) => {
-      const escalaFila = (item.total / maxTotal) * 100;
-      const pct = (cant) => (item.total > 0 ? ((cant / item.total) * 100).toFixed(2) : '0');
-
-      return `
-        <div class="area-bar-row" data-area-row="${escaparHtml(item.area)}">
-          <div class="area-bar-top">
-            <span class="area-bar-label">${escaparHtml(item.area)}</span>
-            <span class="area-bar-counts">
-              <strong>${item.total}</strong> total
-              · ${item.pendiente} pend.
-              · ${item.resuelto} res.
-              ${item.rechazado ? `· ${item.rechazado} rech.` : ''}
-              ${item.nulo ? `· ${item.nulo} nul.` : ''}
-            </span>
-          </div>
-          <div class="area-bar-track" title="${escaparHtml(item.area)}: ${item.total} ticket(s)">
-            <div style="width: ${escalaFila.toFixed(2)}%; display: flex; height: 100%;">
-              ${item.pendiente > 0 ? `<div class="area-bar-seg seg-pendiente" style="width: ${pct(item.pendiente)}%;"></div>` : ''}
-              ${item.resuelto > 0 ? `<div class="area-bar-seg seg-resuelto" style="width: ${pct(item.resuelto)}%;"></div>` : ''}
-              ${item.rechazado > 0 ? `<div class="area-bar-seg seg-rechazado" style="width: ${pct(item.rechazado)}%;"></div>` : ''}
-              ${item.nulo > 0 ? `<div class="area-bar-seg seg-nulo" style="width: ${pct(item.nulo)}%;"></div>` : ''}
-            </div>
-          </div>
-        </div>
-      `;
-    })
-    .join('');
-
-  return `
-    <article class="chart-card" id="chart-por-area">
-      <div class="chart-header">
-        <h3>Tickets por Área de Trabajo</h3>
-        <span>${distribucionAreas.length} área(s)</span>
-      </div>
-      <div class="area-bars">${filas}</div>
-      <div class="area-legend-inline">
-        <span><span class="legend-swatch" style="display:inline-block; background:#f59e0b;"></span> Pendiente</span>
-        <span><span class="legend-swatch" style="display:inline-block; background:#16a34a;"></span> Resuelto</span>
-        <span><span class="legend-swatch" style="display:inline-block; background:#dc2626;"></span> Rechazado</span>
-        <span><span class="legend-swatch" style="display:inline-block; background:#64748b;"></span> Nulo</span>
-      </div>
-    </article>
-  `;
-}
-
-function renderizarHome(metricas) {
-  dom.homePeriodoTexto.textContent = `Mes calendario ${metricas.periodo.mesClave} (America/Santiago) · Actualización en tiempo real`;
-
+function renderizarDashboard(metricas) {
   dom.homeMetricsGrid.innerHTML = `
     <article class="metric-card metric-success" data-kpi="resueltos-mes">
-      <div class="metric-label">Resueltos del Mes</div>
+      <div class="metric-label">Resueltos (${escaparHtml(metricas.periodo.mesClave)})</div>
       <div class="metric-value">${metricas.resueltosMesActual}</div>
       <div class="metric-sub">Creados este mes: ${metricas.totalCreadosMesActual}</div>
     </article>
 
     <article class="metric-card" data-kpi="pendientes-activos">
-      <div class="metric-label">Pendientes Activos</div>
+      <div class="metric-label">Tickets Activos</div>
       <div class="metric-value">${metricas.pendientesTotales}</div>
-      <div class="metric-sub">Hoy: ${metricas.pendientesHoy} · Días anteriores: ${metricas.pendientesDiasAnteriores}</div>
+      <div class="metric-sub">Hoy: ${metricas.pendientesHoy} · Días ant.: ${metricas.pendientesDiasAnteriores}</div>
     </article>
 
     <article class="metric-card ${metricas.vencidos24h > 0 ? 'metric-danger' : ''}" data-kpi="vencidos-24h">
@@ -466,13 +455,13 @@ function renderizarHome(metricas) {
     </article>
 
     <article class="metric-card" data-kpi="nulos-mes">
-      <div class="metric-label">Tickets Nulos</div>
+      <div class="metric-label">Nulos del Mes</div>
       <div class="metric-value">${metricas.nulosMesActual}</div>
       <div class="metric-sub">Histórico total: ${metricas.nulosTotales}</div>
     </article>
 
     <article class="metric-card" data-kpi="rechazados-mes">
-      <div class="metric-label">Tickets Rechazados</div>
+      <div class="metric-label">Rechazados del Mes</div>
       <div class="metric-value">${metricas.rechazadosMesActual}</div>
       <div class="metric-sub">Histórico total: ${metricas.rechazadosTotales}</div>
     </article>
@@ -488,22 +477,22 @@ function renderizarHome(metricas) {
   dom.homeSlaGrid.innerHTML = `
     <article class="metric-card" data-kpi="promedio-resolucion">
       <div class="metric-label">Tiempo Promedio de Resolución</div>
-      <div class="metric-value" style="font-size: 1.55rem;">${escaparHtml(metricas.tiempoPromedioResolucionHorasMinutos)}</div>
+      <div class="metric-value" style="font-size: 1.5rem;">${escaparHtml(metricas.tiempoPromedioResolucionHorasMinutos)}</div>
       <div class="metric-sub">Basado en ${metricas.muestrasResolucion} ticket(s) resuelto(s) este mes</div>
     </article>
 
     <article class="metric-card" data-kpi="cumplimiento-24h">
-      <div class="metric-label">Resueltos dentro de 24 h</div>
-      <div class="metric-value" style="font-size: 1.55rem;">${escaparHtml(textoSla24h)}</div>
-      <div class="metric-sub">${metricas.resueltosDentro24h} de ${metricas.muestrasResolucion} resuelto(s) en las primeras 24 h</div>
+      <div class="metric-label">Cumplimiento SLA 24 h</div>
+      <div class="metric-value" style="font-size: 1.5rem;">${escaparHtml(textoSla24h)}</div>
+      <div class="metric-sub">${metricas.resueltosDentro24h} de ${metricas.muestrasResolucion} resuelto(s) dentro de 24 h</div>
       <div class="sla-progress-track">
         <div class="sla-progress-fill" style="width: ${anchoBarraSla}%;"></div>
       </div>
     </article>
 
     <article class="metric-card" data-kpi="promedio-respuesta">
-      <div class="metric-label">Tiempo Promedio de Respuesta</div>
-      <div class="metric-value" style="font-size: 1.55rem;">${escaparHtml(metricas.tiempoPromedioRespuestaHorasMinutos)}</div>
+      <div class="metric-label">Tiempo Promedio Primera Respuesta</div>
+      <div class="metric-value" style="font-size: 1.5rem;">${escaparHtml(metricas.tiempoPromedioRespuestaHorasMinutos)}</div>
       <div class="metric-sub">Basado en ${metricas.muestrasRespuesta} ticket(s) gestionado(s) este mes</div>
     </article>
   `;
@@ -513,171 +502,231 @@ function renderizarHome(metricas) {
     renderizarGraficoAreas(metricas.distribucionPorArea);
 }
 
-function renderizarTarjetaTicketSoporte(ticket, ahora, opciones = {}) {
-  const { mostrarAcciones = true, destacarTiempoAbierto = false } = opciones;
-  const estado = ETIQUETAS_ESTADO[ticket.estado] ? ticket.estado : ESTADOS_TICKET.PENDIENTE;
-  const etiquetaEstado = ETIQUETAS_ESTADO[estado];
-  const prioridad = ETIQUETAS_PRIORIDAD[ticket.prioridad] ? ticket.prioridad : 'normal';
-  const etiquetaPrioridad = ETIQUETAS_PRIORIDAD[prioridad];
-
-  const evalPlazo = evaluarEstadoPlazoTicket(ticket, ahora);
-  const supera24hDesdeCreacion = evalPlazo.horasTranscurridasDesdeCreacion > 24;
-  const marcarRojo = estado === ESTADOS_TICKET.PENDIENTE && (evalPlazo.estaVencido24h || supera24hDesdeCreacion);
-  const tiempoAbiertoTexto = formatearDuracion(ahora.getTime() - evalPlazo.creadoEn.getTime());
-
-  const badgeVencido = evalPlazo.estaVencido24h
-    ? '<span class="badge badge-vencido">VENCIDO (&gt; 24 h)</span>'
-    : supera24hDesdeCreacion && estado === ESTADOS_TICKET.PENDIENTE
-      ? '<span class="badge badge-vencido">Supera 24 h (Extendido)</span>'
-      : '';
-
-  const badgeTiempoAbierto =
-    destacarTiempoAbierto || estado === ESTADOS_TICKET.PENDIENTE
-      ? `<span class="badge badge-tiempo-abierto ${marcarRojo ? 'critico' : ''}">Abierto: ${escaparHtml(tiempoAbiertoTexto)}</span>`
-      : '';
-
-  const nota = typeof ticket.nota_resolucion === 'string' ? ticket.nota_resolucion.trim() : '';
-  const bloqueNota = nota
-    ? `<div class="ticket-resolucion estado-${escaparHtml(estado)}">
-        <div class="resolucion-label">
-          <span>${estado === ESTADOS_TICKET.PENDIENTE ? 'Nota registrada' : `Resolución (${escaparHtml(etiquetaEstado)})`}</span>
-          ${ticket.resuelto_en ? `<span class="resolucion-fecha">${escaparHtml(formatearFechaSantiago(ticket.resuelto_en))}</span>` : ''}
-        </div>
-        <p class="resolucion-texto">${escaparHtml(nota)}</p>
-      </div>`
-    : '';
-
-  const textoBotonExtender = evalPlazo.puedeExtender
-    ? `Extender plazo (disp. ${evalPlazo.horasExtensionDisponibles.toFixed(1)} h)`
-    : 'Límite 48 h alcanzado';
-
-  const bloqueAcciones =
-    mostrarAcciones && estado === ESTADOS_TICKET.PENDIENTE
-      ? `<div class="ticket-actions">
-          <button type="button" class="btn-action btn-action-resolver" data-accion="resuelto" data-id="${escaparHtml(ticket.ticket_id)}">
-            Resolver
-          </button>
-          <button type="button" class="btn-action btn-action-rechazar" data-accion="rechazado" data-id="${escaparHtml(ticket.ticket_id)}">
-            Rechazar
-          </button>
-          <button type="button" class="btn-action btn-action-anular" data-accion="nulo" data-id="${escaparHtml(ticket.ticket_id)}">
-            Anular
-          </button>
-          <button
-            type="button"
-            class="btn-action btn-action-extender"
-            data-accion="extender"
-            data-id="${escaparHtml(ticket.ticket_id)}"
-            ${evalPlazo.puedeExtender ? '' : 'disabled'}
-          >
-            ${escaparHtml(textoBotonExtender)}
-          </button>
-        </div>`
-      : '';
-
-  return `
-    <article class="ticket-card ${marcarRojo ? 'ticket-card-vencido' : ''}" data-ticket-id="${escaparHtml(ticket.ticket_id)}">
-      <div class="ticket-top">
-        <div class="ticket-heading">
-          <span class="ticket-id">${escaparHtml(ticket.ticket_id)}</span>
-          <h3 class="ticket-title">${escaparHtml(ticket.titulo)}</h3>
-        </div>
-        <div class="ticket-badges">
-          ${badgeVencido}
-          ${badgeTiempoAbierto}
-          <span class="badge badge-prioridad-${escaparHtml(prioridad)}">Prioridad: ${escaparHtml(etiquetaPrioridad)}</span>
-          <span class="badge badge-estado-${escaparHtml(estado)}">${escaparHtml(etiquetaEstado)}</span>
-        </div>
-      </div>
-
-      <div class="ticket-user-bar">
-        <span><strong>Usuario:</strong> ${escaparHtml(ticket.nombre_apellido)} (<code>${escaparHtml(ticket.user_id)}</code>)</span>
-        <span><strong>Área:</strong> ${escaparHtml(ticket.area_trabajo)}</span>
-      </div>
-
-      <p class="ticket-desc">${escaparHtml(ticket.descripcion)}</p>
-
-      <div class="ticket-meta">
-        <span><strong>Creado:</strong> ${escaparHtml(formatearFechaSantiago(evalPlazo.creadoEn))}</span>
-        <span><strong>Vence:</strong> ${escaparHtml(formatearFechaSantiago(evalPlazo.venceEn))}</span>
-        <span><strong>Tope 48 h:</strong> ${escaparHtml(formatearFechaSantiago(evalPlazo.limiteMaximoEn))}</span>
-        <span><strong>Extensiones:</strong> ${Number(ticket.extensiones_count || 0)}</span>
-      </div>
-
-      ${bloqueNota}
-      ${bloqueAcciones}
-    </article>
-  `;
-}
-
-function renderizarListaVacia(titulo, subtitulo) {
-  return `
-    <div class="empty-state">
-      <strong>${escaparHtml(titulo)}</strong>
-      <span>${escaparHtml(subtitulo)}</span>
-    </div>
-  `;
-}
-
-function renderizarHistorialGeneral(ahora) {
-  const conteos = {
-    todos: estadoPanel.tickets.length,
-    pendiente: 0,
-    resuelto: 0,
-    rechazado: 0,
-    nulo: 0
-  };
-
+function sincronizarOpcionesArea() {
+  const seleccionPrevia = estadoPanel.filtroArea;
+  const mapaAreas = new Map();
   for (const t of estadoPanel.tickets) {
-    if (Object.hasOwn(conteos, t.estado)) {
-      conteos[t.estado] += 1;
+    const area = String(t?.area_trabajo || '').trim();
+    if (area && !mapaAreas.has(area.toLowerCase())) {
+      mapaAreas.set(area.toLowerCase(), area);
     }
   }
+  const areasOrdenadas = Array.from(mapaAreas.values()).sort((a, b) => a.localeCompare(b, 'es'));
 
-  const filtros = [
-    { id: 'todos', label: 'Todos' },
-    { id: ESTADOS_TICKET.PENDIENTE, label: 'Pendientes' },
-    { id: ESTADOS_TICKET.RESUELTO, label: 'Resueltos' },
-    { id: ESTADOS_TICKET.RECHAZADO, label: 'Rechazados' },
-    { id: ESTADOS_TICKET.NULO, label: 'Nulos' }
+  dom.filtroArea.innerHTML =
+    '<option value="todas">Área: Todas</option>' +
+    areasOrdenadas.map((a) => `<option value="${escaparHtml(a)}">${escaparHtml(a)}</option>`).join('');
+
+  if (areasOrdenadas.some((a) => a.toLowerCase() === seleccionPrevia.toLowerCase())) {
+    dom.filtroArea.value = areasOrdenadas.find((a) => a.toLowerCase() === seleccionPrevia.toLowerCase());
+  } else {
+    estadoPanel.filtroArea = 'todas';
+    dom.filtroArea.value = 'todas';
+  }
+}
+
+function renderizarVistaTickets(clasificacion, ahora) {
+  sincronizarOpcionesArea();
+
+  const alcances = [
+    { id: 'todos', label: 'Todos', count: estadoPanel.tickets.length },
+    { id: 'hoy', label: 'Nuevos hoy', count: clasificacion.nuevosHoy.length },
+    { id: 'anteriores', label: 'Días anteriores', count: clasificacion.pendientesAnteriores.length },
+    { id: 'vencidos', label: 'Vencidos >24h', count: clasificacion.vencidos24h.length }
   ];
 
-  dom.filtrosHistorial.innerHTML = filtros
-    .map((f) => {
-      const activo = estadoPanel.filtroHistorial === f.id ? 'activo' : '';
-      return `<button type="button" class="filter-tab ${activo}" data-filtro-soporte="${f.id}">
-        <span>${f.label}</span>
-        <span class="filter-count">${conteos[f.id]}</span>
+  dom.ticketsScopeTabs.innerHTML = alcances
+    .map((op) => {
+      const activo = estadoPanel.alcanceTickets === op.id ? 'activo' : '';
+      return `<button type="button" class="filter-tab ${activo}" data-scope-tickets="${op.id}">
+        <span>${op.label}</span>
+        <span class="filter-count">${op.count}</span>
       </button>`;
     })
     .join('');
 
-  const texto = estadoPanel.busquedaHistorial.trim().toLowerCase();
-  const filtrados = estadoPanel.tickets.filter((t) => {
-    if (estadoPanel.filtroHistorial !== 'todos' && t.estado !== estadoPanel.filtroHistorial) {
-      return false;
-    }
-    if (!texto) return true;
-    const pajar = `${t.ticket_id} ${t.user_id} ${t.nombre_apellido} ${t.area_trabajo} ${t.titulo}`.toLowerCase();
-    return pajar.includes(texto);
-  });
+  const filtrados = obtenerTicketsFiltrados(ahora);
+  dom.ticketsResultadosCount.textContent = `${filtrados.length} ticket(s)`;
 
-  dom.listaHistorial.innerHTML = filtrados.length
-    ? filtrados.map((t) => renderizarTarjetaTicketSoporte(t, ahora, { mostrarAcciones: true })).join('')
-    : renderizarListaVacia('Sin resultados', 'No existen tickets que coincidan con el filtro o búsqueda actual.');
+  const esTabla = estadoPanel.vistaTickets === 'tabla';
+  dom.btnVistaTabla.classList.toggle('activo', esTabla);
+  dom.btnVistaKanban.classList.toggle('activo', !esTabla);
+  dom.ticketsTablaWrap.classList.toggle('oculto', !esTabla);
+  dom.ticketsKanbanWrap.classList.toggle('oculto', esTabla);
+
+  if (esTabla) {
+    renderizarTablaTickets(filtrados, ahora);
+  } else {
+    renderizarKanbanTickets(filtrados, ahora);
+  }
 }
 
-function renderizarUsuariosSoporte() {
+function renderizarTablaTickets(filtrados, ahora) {
+  if (!filtrados.length) {
+    dom.ticketsTablaBody.innerHTML = `
+      <tr>
+        <td colspan="7" style="text-align: center; padding: 36px 16px; color: var(--text-muted);">
+          No hay tickets que coincidan con los filtros seleccionados.
+        </td>
+      </tr>
+    `;
+    return;
+  }
+
+  dom.ticketsTablaBody.innerHTML = filtrados
+    .map((ticket) => {
+      const etapa = obtenerEtapaOperativaTicket(ticket);
+      const etiquetaEstado = obtenerEtiquetaEstadoTicket(ticket);
+      const prioridad = ETIQUETAS_PRIORIDAD[ticket.prioridad] ? ticket.prioridad : 'normal';
+      const etiquetaPrioridad = ETIQUETAS_PRIORIDAD[prioridad];
+      const evalPlazo = evaluarEstadoPlazoTicket(ticket, ahora);
+      const vencido = evalPlazo.estaVencido24h;
+      const esPendiente = ticket.estado === ESTADOS_TICKET.PENDIENTE;
+
+      return `
+        <tr class="${vencido ? 'row-vencido' : ''}" data-open-ticket="${escaparHtml(ticket.ticket_id)}">
+          <td>
+            <span class="ticket-id">${escaparHtml(ticket.ticket_id)}</span>
+            <span class="table-ticket-title" title="${escaparHtml(ticket.titulo)}">${escaparHtml(ticket.titulo)}</span>
+          </td>
+          <td>
+            <strong>${escaparHtml(ticket.nombre_apellido)}</strong>
+            <span class="table-sub"><code>${escaparHtml(ticket.user_id)}</code> · ${escaparHtml(ticket.area_trabajo)}</span>
+          </td>
+          <td>
+            <span class="badge badge-prioridad-${escaparHtml(prioridad)}">${escaparHtml(etiquetaPrioridad)}</span>
+          </td>
+          <td>
+            <span class="badge badge-etapa-${escaparHtml(etapa)}">${escaparHtml(etiquetaEstado)}</span>
+          </td>
+          <td>${construirBadgeSla(ticket, ahora)}</td>
+          <td>
+            <span>${escaparHtml(formatearFechaSantiago(evalPlazo.creadoEn))}</span>
+            ${esPendiente ? `<span class="table-sub">Vence: ${escaparHtml(formatearFechaSantiago(evalPlazo.venceEn))}</span>` : ''}
+          </td>
+          <td>
+            <div class="table-actions-cell">
+              <button type="button" class="btn-action" data-open-ticket="${escaparHtml(ticket.ticket_id)}">Ver</button>
+              ${esPendiente ? `
+                <button type="button" class="btn-action btn-action-extender" data-accion="extender" data-id="${escaparHtml(ticket.ticket_id)}" ${evalPlazo.puedeExtender ? '' : 'disabled'}>
+                  +Plazo
+                </button>
+                <button type="button" class="btn-action btn-action-resolver" data-accion="resuelto" data-id="${escaparHtml(ticket.ticket_id)}">
+                  Resolver
+                </button>
+              ` : ''}
+            </div>
+          </td>
+        </tr>
+      `;
+    })
+    .join('');
+}
+
+function renderizarKanbanTickets(filtrados, ahora) {
+  dom.ticketsKanbanWrap.innerHTML = COLUMNAS_KANBAN
+    .map((col) => {
+      const items = filtrados.filter((t) => obtenerEtapaOperativaTicket(t) === col.id);
+
+      const tarjetasHtml = items.length
+        ? items.map((ticket) => {
+            const prioridad = ETIQUETAS_PRIORIDAD[ticket.prioridad] ? ticket.prioridad : 'normal';
+            const etiquetaPrioridad = ETIQUETAS_PRIORIDAD[prioridad];
+            const evalPlazo = evaluarEstadoPlazoTicket(ticket, ahora);
+            const etapaActual = obtenerEtapaOperativaTicket(ticket);
+
+            const opcionesSelect = COLUMNAS_KANBAN
+              .map((opt) => `<option value="${opt.id}" ${opt.id === etapaActual ? 'selected' : ''}>${opt.titulo}</option>`)
+              .join('');
+
+            return `
+              <article
+                class="kanban-card ${evalPlazo.estaVencido24h ? 'kanban-card-vencido' : ''}"
+                draggable="true"
+                data-kanban-ticket="${escaparHtml(ticket.ticket_id)}"
+                data-open-ticket="${escaparHtml(ticket.ticket_id)}"
+              >
+                <div class="kanban-card-top">
+                  <span class="ticket-id">${escaparHtml(ticket.ticket_id)}</span>
+                  <span class="badge badge-prioridad-${escaparHtml(prioridad)}">${escaparHtml(etiquetaPrioridad)}</span>
+                </div>
+                <h4 class="kanban-card-title">${escaparHtml(ticket.titulo)}</h4>
+                <div class="kanban-card-client">
+                  <strong>${escaparHtml(ticket.nombre_apellido)}</strong> · ${escaparHtml(ticket.area_trabajo)}
+                </div>
+                <div>${construirBadgeSla(ticket, ahora)}</div>
+                <div class="kanban-card-footer">
+                  <select
+                    class="kanban-stage-select"
+                    data-kanban-select="${escaparHtml(ticket.ticket_id)}"
+                    aria-label="Cambiar estado de ${escaparHtml(ticket.ticket_id)}"
+                  >
+                    ${opcionesSelect}
+                  </select>
+                </div>
+              </article>
+            `;
+          }).join('')
+        : '<div class="kanban-empty">Arrastra o mueve un ticket aquí</div>';
+
+      return `
+        <section class="kanban-column" data-kanban-col="${col.id}">
+          <header class="kanban-col-header">
+            <span class="kanban-col-title">
+              <span class="kanban-col-dot dot-${col.id}"></span>
+              <span>${escaparHtml(col.titulo)}</span>
+            </span>
+            <span class="kanban-col-count">${items.length}</span>
+          </header>
+          <div class="kanban-cards">${tarjetasHtml}</div>
+        </section>
+      `;
+    })
+    .join('');
+}
+
+function renderizarCrmUsuarios() {
   if (!dom.badgeUsuarios || !dom.listaUsuarios) return;
 
   dom.badgeUsuarios.textContent = String(estadoPanel.usuarios.length);
-  const filtroNombre = estadoPanel.busquedaUsuarioNombre.trim().toLowerCase();
+
+  const areasSet = new Set(
+    estadoPanel.usuarios.map((u) => String(u.area_trabajo || '').trim().toLowerCase()).filter(Boolean)
+  );
+  const conClave = estadoPanel.usuarios.filter((u) => u.tiene_password).length;
+  const ticketsActivos = estadoPanel.tickets.filter((t) => t.estado === ESTADOS_TICKET.PENDIENTE).length;
+
+  dom.crmResumenGrid.innerHTML = `
+    <article class="metric-card">
+      <div class="metric-label">Clientes Registrados</div>
+      <div class="metric-value">${estadoPanel.usuarios.length}</div>
+      <div class="metric-sub">Códigos únicos USR-XXXXXX</div>
+    </article>
+    <article class="metric-card">
+      <div class="metric-label">Áreas / Cuentas</div>
+      <div class="metric-value">${areasSet.size}</div>
+      <div class="metric-sub">Departamentos con registro activo</div>
+    </article>
+    <article class="metric-card">
+      <div class="metric-label">Credenciales Activas</div>
+      <div class="metric-value">${conClave}</div>
+      <div class="metric-sub">Con contraseña SHA-256 configurada</div>
+    </article>
+    <article class="metric-card">
+      <div class="metric-label">Solicitudes Abiertas</div>
+      <div class="metric-value">${ticketsActivos}</div>
+      <div class="metric-sub">Tickets pendientes en seguimiento</div>
+    </article>
+  `;
+
+  const filtroNombre = (estadoPanel.busquedaUsuarioNombre || estadoPanel.busquedaGlobal).trim().toLowerCase();
   const filtroArea = estadoPanel.busquedaUsuarioArea.trim().toLowerCase();
 
   const filtrados = estadoPanel.usuarios.filter((u) => {
     const matchNombre = !filtroNombre
       || String(u.nombre_apellido || '').toLowerCase().includes(filtroNombre)
-      || String(u.user_id || '').toLowerCase().includes(filtroNombre);
+      || String(u.user_id || '').toLowerCase().includes(filtroNombre)
+      || String(u.area_trabajo || '').toLowerCase().includes(filtroNombre);
     const matchArea = !filtroArea
       || String(u.area_trabajo || '').toLowerCase().includes(filtroArea);
     return matchNombre && matchArea;
@@ -686,15 +735,20 @@ function renderizarUsuariosSoporte() {
   if (!filtrados.length) {
     const msg = estadoPanel.usuarios.length === 0
       ? 'Aún no hay usuarios registrados.'
-      : 'No hay usuarios que coincidan con el nombre y área buscados.';
-    dom.listaUsuarios.innerHTML = renderizarListaVacia('Sin usuarios encontrados', msg);
+      : 'No hay clientes que coincidan con el filtro aplicado.';
+    dom.listaUsuarios.innerHTML = `
+      <div class="empty-state">
+        <strong>Sin clientes encontrados</strong>
+        <span>${escaparHtml(msg)}</span>
+      </div>
+    `;
     return;
   }
 
   dom.listaUsuarios.innerHTML = filtrados
     .map((u) => {
       const estadoClave = u.tiene_password
-        ? '<span class="badge badge-estado-resuelto">Con contraseña</span>'
+        ? '<span class="badge badge-estado-resuelto">Contraseña activa</span>'
         : '<span class="badge badge-estado-pendiente">Sin contraseña</span>';
       const ultimaClave = u.password_actualizada_en
         ? `<span><strong>Clave actualizada:</strong> ${escaparHtml(formatearFechaSantiago(u.password_actualizada_en))}</span>`
@@ -709,7 +763,7 @@ function renderizarUsuariosSoporte() {
               ${estadoClave}
             </div>
             <div class="user-admin-meta">
-              <span><strong>Área de trabajo:</strong> ${escaparHtml(u.area_trabajo)}</span>
+              <span><strong>Área:</strong> ${escaparHtml(u.area_trabajo)}</span>
               <span><strong>Registrado:</strong> ${escaparHtml(formatearFechaSantiago(u.creado_en))}</span>
               ${ultimaClave}
             </div>
@@ -719,7 +773,7 @@ function renderizarUsuariosSoporte() {
             class="btn-action btn-action-extender"
             data-reset-user-id="${escaparHtml(u.user_id)}"
           >
-            Cambiar contraseña
+            Restablecer contraseña
           </button>
         </article>
       `;
@@ -727,17 +781,149 @@ function renderizarUsuariosSoporte() {
     .join('');
 }
 
+async function renderizarConfiguracion() {
+  const [estadoAdmin, contexto] = await Promise.all([
+    obtenerEstadoPasswordAdmin(),
+    obtenerContextoDatos()
+  ]);
+
+  if (estadoAdmin.tienePasswordPersonalizada) {
+    dom.configAdminEstado.innerHTML =
+      'Estado: <strong>Contraseña personalizada activa</strong> (almacenada con hash SHA-256 + sal aleatoria).';
+  } else {
+    dom.configAdminEstado.innerHTML =
+      'Estado: <strong>Usando clave inicial de configuración</strong> (validada mediante digest SHA-256). Se recomienda personalizarla.';
+  }
+
+  let authInfo = 'Modo Local (localStorage + BroadcastChannel)';
+  if (contexto.modo === 'firebase') {
+    const authRes = contexto.authPromise ? await contexto.authPromise : null;
+    const authTxt = authRes?.uid ? ` · Auth anónima activa (${authRes.uid.slice(0, 8)}...)` : '';
+    authInfo = `Cloud Firestore conectado${contexto.offlineHabilitado ? ' (caché offline activa)' : ''}${authTxt}`;
+  }
+  dom.configMotorInfo.textContent = authInfo;
+
+  estadoPanel.plantillas = obtenerPlantillasRespuesta();
+  dom.listaPlantillasConfig.innerHTML = estadoPanel.plantillas.length
+    ? estadoPanel.plantillas
+        .map(
+          (tpl) => `
+          <div class="template-item-row">
+            <div>
+              <strong>${escaparHtml(tpl.titulo)}</strong>
+              <p>${escaparHtml(tpl.texto)}</p>
+            </div>
+            <button type="button" class="btn-action btn-action-rechazar" data-delete-tpl="${escaparHtml(tpl.id)}">
+              Eliminar
+            </button>
+          </div>
+        `
+        )
+        .join('')
+    : '<div class="empty-state"><strong>Sin plantillas</strong><span>Agrega una nueva plantilla de respuesta rápida abajo.</span></div>';
+}
+
+function renderizarDetalleDrawer() {
+  if (!estadoPanel.ticketDetalleId || dom.drawerDetalle.classList.contains('oculto')) {
+    return;
+  }
+  const ticket = estadoPanel.tickets.find((t) => t.ticket_id === estadoPanel.ticketDetalleId);
+  if (!ticket) {
+    cerrarDrawerDetalle();
+    return;
+  }
+
+  const ahora = new Date();
+  const etapa = obtenerEtapaOperativaTicket(ticket);
+  const etiquetaEstado = obtenerEtiquetaEstadoTicket(ticket);
+  const prioridad = ETIQUETAS_PRIORIDAD[ticket.prioridad] ? ticket.prioridad : 'normal';
+  const etiquetaPrioridad = ETIQUETAS_PRIORIDAD[prioridad];
+  const evalPlazo = evaluarEstadoPlazoTicket(ticket, ahora);
+  const esPendiente = ticket.estado === ESTADOS_TICKET.PENDIENTE;
+
+  dom.drawerTicketId.textContent = ticket.ticket_id;
+  dom.drawerTicketTitulo.textContent = ticket.titulo;
+  dom.drawerTicketDesc.textContent = ticket.descripcion;
+
+  dom.drawerTicketBadges.innerHTML = `
+    <span class="badge badge-etapa-${escaparHtml(etapa)}">${escaparHtml(etiquetaEstado)}</span>
+    <span class="badge badge-prioridad-${escaparHtml(prioridad)}">${escaparHtml(etiquetaPrioridad)}</span>
+    ${construirBadgeSla(ticket, ahora)}
+  `;
+
+  dom.drawerTicketMeta.innerHTML = `
+    <div class="drawer-meta-item"><span>Solicitante</span><strong>${escaparHtml(ticket.nombre_apellido)}</strong></div>
+    <div class="drawer-meta-item"><span>Código / Área</span><strong>${escaparHtml(ticket.user_id)} · ${escaparHtml(ticket.area_trabajo)}</strong></div>
+    <div class="drawer-meta-item"><span>Creado (Santiago)</span><strong>${escaparHtml(formatearFechaSantiago(evalPlazo.creadoEn))}</strong></div>
+    <div class="drawer-meta-item"><span>Vencimiento SLA</span><strong>${escaparHtml(formatearFechaSantiago(evalPlazo.venceEn))}</strong></div>
+    <div class="drawer-meta-item"><span>Tope estricto 48 h</span><strong>${escaparHtml(formatearFechaSantiago(evalPlazo.limiteMaximoEn))}</strong></div>
+    <div class="drawer-meta-item"><span>Extensiones aplicadas</span><strong>${Number(ticket.extensiones_count || 0)}</strong></div>
+  `;
+
+  if (['abierto', 'en_proceso', 'esperando_cliente', 'resuelto'].includes(etapa)) {
+    dom.drawerSelectEtapa.value = etapa;
+    dom.drawerSelectEtapa.disabled = false;
+  } else {
+    dom.drawerSelectEtapa.disabled = true;
+  }
+
+  dom.drawerActionButtons.innerHTML = esPendiente
+    ? `
+      <button type="button" class="btn-action btn-action-extender" data-accion="extender" data-id="${escaparHtml(ticket.ticket_id)}" ${evalPlazo.puedeExtender ? '' : 'disabled'}>
+        ${evalPlazo.puedeExtender ? `Extender (${evalPlazo.horasExtensionDisponibles.toFixed(1)} h disp.)` : 'Límite 48 h'}
+      </button>
+      <button type="button" class="btn-action btn-action-resolver" data-accion="resuelto" data-id="${escaparHtml(ticket.ticket_id)}">Resolver</button>
+      <button type="button" class="btn-action btn-action-rechazar" data-accion="rechazado" data-id="${escaparHtml(ticket.ticket_id)}">Rechazar</button>
+      <button type="button" class="btn-action btn-action-anular" data-accion="nulo" data-id="${escaparHtml(ticket.ticket_id)}">Anular</button>
+    `
+    : `<span class="field-hint">Ticket cerrado en estado <strong>${escaparHtml(etiquetaEstado)}</strong>. Puedes reabrirlo cambiando su etapa arriba.</span>`;
+
+  estadoPanel.plantillas = obtenerPlantillasRespuesta();
+  dom.drawerTemplateChips.innerHTML = estadoPanel.plantillas
+    .map(
+      (tpl) => `<button type="button" class="template-chip" data-usar-plantilla="${escaparHtml(tpl.id)}">${escaparHtml(tpl.titulo)}</button>`
+    )
+    .join('');
+
+  const timeline = obtenerLineaTiempoTicket(ticket);
+  dom.drawerTimeline.innerHTML = timeline.length
+    ? timeline
+        .map(
+          (ev) => `
+          <div class="timeline-item">
+            <div class="timeline-item-head">
+              <strong>${escaparHtml(ev.autor || 'Sistema')}</strong>
+              <span>${escaparHtml(formatearFechaSantiago(ev.fecha))}</span>
+            </div>
+            <p>${escaparHtml(ev.detalle)}</p>
+          </div>
+        `
+        )
+        .join('')
+    : '<span class="field-hint">Sin eventos registrados.</span>';
+}
+
+function abrirDrawerDetalle(ticketId) {
+  const ticket = estadoPanel.tickets.find((t) => t.ticket_id === ticketId);
+  if (!ticket) return;
+  estadoPanel.ticketDetalleId = ticketId;
+  dom.drawerComentarioInput.value = '';
+  mostrarFeedback(dom.drawerFeedback, '', '');
+  dom.drawerDetalle.classList.remove('oculto');
+  renderizarDetalleDrawer();
+}
+
+function cerrarDrawerDetalle() {
+  dom.drawerDetalle.classList.add('oculto');
+  estadoPanel.ticketDetalleId = null;
+}
+
 function renderizarTodo() {
   const ahora = new Date();
   const clasificacion = clasificarTicketsSoporte(estadoPanel.tickets, ahora);
-  const pendientesOrdenados = ordenarPendientesPorUrgencia(clasificacion.pendientesAnteriores, ahora);
   const metricas = calcularMetricasMensuales(estadoPanel.tickets, ahora);
 
-  // Badges de navegación lateral
-  dom.badgeNuevos.textContent = String(clasificacion.nuevosHoy.length);
-  dom.badgePendientes.textContent = String(pendientesOrdenados.length);
-  dom.badgeHistorial.textContent = String(estadoPanel.tickets.length);
-
+  dom.badgePendientes.textContent = String(clasificacion.pendientesTotales.length);
   if (clasificacion.vencidos24h.length > 0) {
     dom.badgeVencidos.textContent = `${clasificacion.vencidos24h.length} >24h`;
     dom.badgeVencidos.classList.remove('oculto');
@@ -746,32 +932,10 @@ function renderizarTodo() {
   }
 
   renderizarAlertaVencidos(clasificacion.vencidos24h, ahora);
-  renderizarHome(metricas);
-
-  dom.listaNuevos.innerHTML = clasificacion.nuevosHoy.length
-    ? clasificacion.nuevosHoy
-        .map((t) => renderizarTarjetaTicketSoporte(t, ahora, { mostrarAcciones: true }))
-        .join('')
-    : renderizarListaVacia(
-        'Sin tickets nuevos hoy',
-        'No hay tickets creados en el día calendario actual en estado pendiente.'
-      );
-
-  dom.listaPendientes.innerHTML = pendientesOrdenados.length
-    ? pendientesOrdenados
-        .map((t) =>
-          renderizarTarjetaTicketSoporte(t, ahora, {
-            mostrarAcciones: true,
-            destacarTiempoAbierto: true
-          })
-        )
-        .join('')
-    : renderizarListaVacia(
-        'Sin pendientes de días anteriores',
-        'No hay tickets acumulados de jornadas previas.'
-      );
-
-  renderizarHistorialGeneral(ahora);
+  renderizarDashboard(metricas);
+  renderizarVistaTickets(clasificacion, ahora);
+  renderizarCrmUsuarios();
+  renderizarDetalleDrawer();
 }
 
 function cambiarVista(nombreVista) {
@@ -785,6 +949,52 @@ function cambiarVista(nombreVista) {
   dom.navItems.forEach((btn) => {
     btn.classList.toggle('activo', btn.dataset.vista === nombreVista);
   });
+
+  const meta = META_VISTAS[nombreVista] || META_VISTAS.dashboard;
+  dom.topbarTitle.textContent = meta.titulo;
+  dom.topbarSubtitle.textContent = meta.subtitulo;
+
+  dom.panelSoporte.classList.remove('sidebar-abierta-movil');
+
+  if (nombreVista === 'configuracion') {
+    renderizarConfiguracion();
+  }
+}
+
+function exportarTicketsFiltradosCsv() {
+  const filtrados = obtenerTicketsFiltrados(new Date());
+  if (!filtrados.length) {
+    mostrarFeedback(dom.ticketsFeedback, 'info', 'No hay tickets filtrados para exportar a CSV.');
+    cambiarVista('tickets');
+    return;
+  }
+
+  const contenidoCsv = generarCsvTickets(filtrados, { separador: ';', incluirBom: true });
+  const blob = new Blob([contenidoCsv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const enlace = document.createElement('a');
+  const fechaClave = obtenerClaveDiaSantiago(new Date());
+  enlace.href = url;
+  enlace.download = `tickets-${fechaClave}.csv`;
+  document.body.appendChild(enlace);
+  enlace.click();
+  document.body.removeChild(enlace);
+  URL.revokeObjectURL(url);
+
+  if (estadoPanel.vistaActual === 'tickets') {
+    mostrarFeedback(dom.ticketsFeedback, 'success', `Exportados ${filtrados.length} ticket(s) a tickets-${fechaClave}.csv.`);
+  }
+}
+
+async function moverTicketEtapaKanban(ticketId, nuevaEtapa) {
+  const ticket = estadoPanel.tickets.find((t) => t.ticket_id === ticketId);
+  if (!ticket) return;
+  try {
+    await cambiarEtapaKanbanTicket({ ticket, nuevaEtapa });
+    mostrarFeedback(dom.ticketsFeedback, '', '');
+  } catch (error) {
+    mostrarFeedback(dom.ticketsFeedback, 'error', error.message || 'No se pudo actualizar la etapa del ticket.');
+  }
 }
 
 function abrirModalEstado(ticket, nuevoEstado) {
@@ -799,8 +1009,15 @@ function abrirModalEstado(ticket, nuevoEstado) {
   dom.modalEstadoTitulo.textContent = titulos[nuevoEstado] || 'Gestionar Ticket';
   dom.modalEstadoInfo.innerHTML = `
     <strong>${escaparHtml(ticket.ticket_id)}</strong> · ${escaparHtml(ticket.titulo)}<br>
-    Usuario: <strong>${escaparHtml(ticket.nombre_apellido)}</strong> (${escaparHtml(ticket.user_id)}) · Área: ${escaparHtml(ticket.area_trabajo)}
+    Solicitante: <strong>${escaparHtml(ticket.nombre_apellido)}</strong> (${escaparHtml(ticket.user_id)}) · Área: ${escaparHtml(ticket.area_trabajo)}
   `;
+
+  estadoPanel.plantillas = obtenerPlantillasRespuesta();
+  dom.modalEstadoTemplates.innerHTML = estadoPanel.plantillas
+    .map(
+      (tpl) => `<button type="button" class="template-chip" data-modal-plantilla="${escaparHtml(tpl.id)}">${escaparHtml(tpl.titulo)}</button>`
+    )
+    .join('');
 
   dom.inputNotaResolucion.value = '';
   mostrarFeedback(dom.feedbackModalEstado, '', '');
@@ -847,9 +1064,7 @@ function actualizarPreviewExtension() {
 function abrirModalExtension(ticket) {
   const ahora = new Date();
   const evalPlazo = evaluarEstadoPlazoTicket(ticket, ahora);
-  if (!evalPlazo.puedeExtender) {
-    return;
-  }
+  if (!evalPlazo.puedeExtender) return;
 
   estadoPanel.modalExtension = { ticket, alTopeSeleccionado: false };
   const maxHoras = Math.floor(evalPlazo.horasExtensionDisponibles * 100) / 100;
@@ -957,21 +1172,32 @@ async function manejarConfirmarExtension(event) {
 }
 
 function manejarClickAccionesTicket(event) {
-  const boton = event.target.closest('[data-accion][data-id]');
-  if (!boton) return;
+  const botonAccion = event.target.closest('[data-accion][data-id]');
+  if (botonAccion) {
+    event.stopPropagation();
+    const ticketId = botonAccion.dataset.id;
+    const accion = botonAccion.dataset.accion;
+    const ticket = estadoPanel.tickets.find((t) => t.ticket_id === ticketId);
+    if (!ticket) return;
 
-  const ticketId = boton.dataset.id;
-  const accion = boton.dataset.accion;
-  const ticket = estadoPanel.tickets.find((t) => t.ticket_id === ticketId);
-  if (!ticket) return;
+    if (accion === 'extender') {
+      abrirModalExtension(ticket);
+      return;
+    }
 
-  if (accion === 'extender') {
-    abrirModalExtension(ticket);
+    if ([ESTADOS_TICKET.RESUELTO, ESTADOS_TICKET.RECHAZADO, ESTADOS_TICKET.NULO].includes(accion)) {
+      abrirModalEstado(ticket, accion);
+    }
     return;
   }
 
-  if ([ESTADOS_TICKET.RESUELTO, ESTADOS_TICKET.RECHAZADO, ESTADOS_TICKET.NULO].includes(accion)) {
-    abrirModalEstado(ticket, accion);
+  if (event.target.closest('select')) {
+    return;
+  }
+
+  const triggerDetalle = event.target.closest('[data-open-ticket]');
+  if (triggerDetalle) {
+    abrirDrawerDetalle(triggerDetalle.dataset.openTicket);
   }
 }
 
@@ -1013,17 +1239,16 @@ async function manejarConfirmarClaveUsuario(event) {
   dom.btnConfirmarClaveUsuario.textContent = 'Guardando...';
 
   try {
-    const nuevaClave = dom.inputUserPass.value;
     await actualizarPasswordUsuarioPorAdmin({
       user_id: usuario.user_id,
-      nueva_password: nuevaClave,
+      nueva_password: dom.inputUserPass.value,
       confirmar_password: dom.inputUserPassConfirm.value
     });
     cerrarModalClaveUsuario();
     mostrarFeedback(
       dom.feedbackUsuarios,
       'success',
-      `Contraseña actualizada para ${usuario.nombre_apellido} (${usuario.user_id}). Ya puede ingresar con su nueva clave.`
+      `Contraseña actualizada para ${usuario.nombre_apellido} (${usuario.user_id}).`
     );
   } catch (error) {
     mostrarFeedback(
@@ -1063,11 +1288,7 @@ async function manejarConfirmarClaveAdmin(event) {
     });
     cerrarModalClaveAdmin();
     dom.hintEjemplo.classList.add('oculto');
-    mostrarFeedback(
-      dom.feedbackUsuarios,
-      'success',
-      'Contraseña de administración actualizada correctamente.'
-    );
+    renderizarConfiguracion();
   } catch (error) {
     mostrarFeedback(
       dom.feedbackModalClaveAdmin,
@@ -1082,6 +1303,12 @@ async function manejarConfirmarClaveAdmin(event) {
 
 async function iniciarPanelSoporte() {
   estadoPanel.autenticado = true;
+  estadoPanel.plantillas = obtenerPlantillasRespuesta();
+
+  if (localStorage.getItem(CLAVE_SIDEBAR_COLAPSADA) === '1') {
+    dom.panelSoporte.classList.add('sidebar-colapsada');
+  }
+
   dom.pantallaAcceso.classList.add('oculto');
   dom.panelSoporte.classList.remove('oculto');
 
@@ -1111,30 +1338,31 @@ async function iniciarPanelSoporte() {
       renderizarTodo();
     },
     (error) => {
-      console.error('[Panel Soporte] Error al escuchar tickets:', error);
+      console.error('[Workspace] Error al escuchar tickets:', error);
     }
   );
 
   estadoPanel.desuscribirUsuarios = await escucharTodosLosUsuarios(
     ({ usuarios }) => {
       estadoPanel.usuarios = usuarios;
-      renderizarUsuariosSoporte();
+      renderizarCrmUsuarios();
     },
     (error) => {
-      console.error('[Panel Soporte] Error al escuchar usuarios:', error);
+      console.error('[Workspace] Error al escuchar usuarios:', error);
     }
   );
 
   if (estadoPanel.intervaloReloj) {
     clearInterval(estadoPanel.intervaloReloj);
   }
-  // Reevalúa vencimientos (>24h) y cambio de día (00:00 Santiago) cada 30 s
   estadoPanel.intervaloReloj = setInterval(renderizarTodo, 30000);
 }
 
 function bloquearPanelSoporte() {
   sessionStorage.removeItem(CLAVE_SESION_SOPORTE);
   estadoPanel.autenticado = false;
+  cerrarDrawerDetalle();
+
   if (typeof estadoPanel.desuscribirListener === 'function') {
     estadoPanel.desuscribirListener();
     estadoPanel.desuscribirListener = null;
@@ -1147,6 +1375,7 @@ function bloquearPanelSoporte() {
     clearInterval(estadoPanel.intervaloReloj);
     estadoPanel.intervaloReloj = null;
   }
+
   dom.panelSoporte.classList.add('oculto');
   dom.pantallaAcceso.classList.remove('oculto');
   dom.inputClave.value = '';
@@ -1176,79 +1405,274 @@ function enlazarEventos() {
   dom.btnBloquear.addEventListener('click', bloquearPanelSoporte);
   dom.btnCambiarClaveAdmin.addEventListener('click', abrirModalClaveAdmin);
 
+  dom.btnSidebarCollapse.addEventListener('click', () => {
+    const colapsada = dom.panelSoporte.classList.toggle('sidebar-colapsada');
+    localStorage.setItem(CLAVE_SIDEBAR_COLAPSADA, colapsada ? '1' : '0');
+  });
+
+  dom.btnMobileMenu.addEventListener('click', () => {
+    dom.panelSoporte.classList.toggle('sidebar-abierta-movil');
+  });
+  dom.sidebarMobileBackdrop.addEventListener('click', () => {
+    dom.panelSoporte.classList.remove('sidebar-abierta-movil');
+  });
+
   dom.navItems.forEach((btn) => {
     btn.addEventListener('click', () => cambiarVista(btn.dataset.vista));
   });
 
-  dom.btnIrPendientesAlerta.addEventListener('click', () => cambiarVista('pendientes'));
+  // Búsqueda global + atajo Ctrl+K
+  document.addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+      if (!estadoPanel.autenticado) return;
+      event.preventDefault();
+      dom.globalSearch.focus();
+      dom.globalSearch.select();
+    } else if (event.key === 'Escape' && !dom.drawerDetalle.classList.contains('oculto')) {
+      cerrarDrawerDetalle();
+    }
+  });
+
+  dom.globalSearch.addEventListener('input', (event) => {
+    estadoPanel.busquedaGlobal = event.target.value;
+    if (estadoPanel.vistaActual === 'crm') {
+      renderizarCrmUsuarios();
+    } else {
+      renderizarTodo();
+    }
+  });
+
+  dom.globalSearch.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && estadoPanel.vistaActual !== 'tickets' && estadoPanel.vistaActual !== 'crm') {
+      event.preventDefault();
+      cambiarVista('tickets');
+    }
+  });
+
+  // Exportación CSV desde Topbar o Tickets
+  dom.btnTopbarExportCsv.addEventListener('click', exportarTicketsFiltradosCsv);
+  dom.btnTicketsExportCsv.addEventListener('click', exportarTicketsFiltradosCsv);
+
+  // Alerta SLA >24h
+  dom.btnIrPendientesAlerta.addEventListener('click', () => {
+    estadoPanel.alcanceTickets = 'vencidos';
+    cambiarVista('tickets');
+    renderizarTodo();
+  });
 
   dom.alertaLista.addEventListener('click', (event) => {
     const btn = event.target.closest('[data-alerta-ticket]');
     if (!btn) return;
-    cambiarVista('pendientes');
-    const card = dom.listaPendientes.querySelector(`[data-ticket-id="${CSS.escape(btn.dataset.alertaTicket)}"]`);
-    if (card) {
-      card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    abrirDrawerDetalle(btn.dataset.alertaTicket);
+  });
+
+  // Filtros y Vista Dual en Tickets
+  dom.ticketsScopeTabs.addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-scope-tickets]');
+    if (!btn) return;
+    estadoPanel.alcanceTickets = btn.dataset.scopeTickets;
+    renderizarTodo();
+  });
+
+  dom.btnVistaTabla.addEventListener('click', () => {
+    estadoPanel.vistaTickets = 'tabla';
+    renderizarTodo();
+  });
+  dom.btnVistaKanban.addEventListener('click', () => {
+    estadoPanel.vistaTickets = 'kanban';
+    renderizarTodo();
+  });
+
+  dom.filtroEtapa.addEventListener('change', (e) => {
+    estadoPanel.filtroEtapa = e.target.value;
+    renderizarTodo();
+  });
+  dom.filtroPrioridad.addEventListener('change', (e) => {
+    estadoPanel.filtroPrioridad = e.target.value;
+    renderizarTodo();
+  });
+  dom.filtroArea.addEventListener('change', (e) => {
+    estadoPanel.filtroArea = e.target.value;
+    renderizarTodo();
+  });
+
+  dom.ticketsTablaBody.addEventListener('click', manejarClickAccionesTicket);
+  dom.ticketsKanbanWrap.addEventListener('click', manejarClickAccionesTicket);
+
+  dom.ticketsKanbanWrap.addEventListener('change', (event) => {
+    const select = event.target.closest('[data-kanban-select]');
+    if (!select) return;
+    moverTicketEtapaKanban(select.dataset.kanbanSelect, select.value);
+  });
+
+  // Drag & Drop Kanban
+  let draggedTicketId = null;
+  dom.ticketsKanbanWrap.addEventListener('dragstart', (event) => {
+    const card = event.target.closest('[data-kanban-ticket]');
+    if (!card) return;
+    draggedTicketId = card.dataset.kanbanTicket;
+    card.classList.add('dragging');
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', draggedTicketId);
     }
   });
 
-  dom.listaNuevos.addEventListener('click', manejarClickAccionesTicket);
-  dom.listaPendientes.addEventListener('click', manejarClickAccionesTicket);
-  dom.listaHistorial.addEventListener('click', manejarClickAccionesTicket);
+  dom.ticketsKanbanWrap.addEventListener('dragend', (event) => {
+    const card = event.target.closest('[data-kanban-ticket]');
+    if (card) card.classList.remove('dragging');
+    dom.ticketsKanbanWrap.querySelectorAll('.kanban-column.drag-over').forEach((c) => c.classList.remove('drag-over'));
+    draggedTicketId = null;
+  });
 
-  dom.filtrosHistorial.addEventListener('click', (event) => {
-    const btn = event.target.closest('[data-filtro-soporte]');
+  dom.ticketsKanbanWrap.addEventListener('dragover', (event) => {
+    const col = event.target.closest('[data-kanban-col]');
+    if (!col) return;
+    event.preventDefault();
+    col.classList.add('drag-over');
+  });
+
+  dom.ticketsKanbanWrap.addEventListener('dragleave', (event) => {
+    const col = event.target.closest('[data-kanban-col]');
+    if (col && !col.contains(event.relatedTarget)) {
+      col.classList.remove('drag-over');
+    }
+  });
+
+  dom.ticketsKanbanWrap.addEventListener('drop', (event) => {
+    const col = event.target.closest('[data-kanban-col]');
+    if (!col) return;
+    event.preventDefault();
+    col.classList.remove('drag-over');
+    const ticketId = draggedTicketId || event.dataTransfer?.getData('text/plain');
+    if (ticketId) {
+      moverTicketEtapaKanban(ticketId, col.dataset.kanbanCol);
+    }
+  });
+
+  // Drawer Detalle
+  dom.btnCerrarDrawer.addEventListener('click', cerrarDrawerDetalle);
+  dom.drawerDetalle.addEventListener('click', (event) => {
+    if (event.target === dom.drawerDetalle) {
+      cerrarDrawerDetalle();
+    }
+  });
+  dom.drawerActionButtons.addEventListener('click', manejarClickAccionesTicket);
+
+  dom.drawerSelectEtapa.addEventListener('change', (event) => {
+    if (!estadoPanel.ticketDetalleId) return;
+    moverTicketEtapaKanban(estadoPanel.ticketDetalleId, event.target.value);
+  });
+
+  dom.drawerTemplateChips.addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-usar-plantilla]');
     if (!btn) return;
-    estadoPanel.filtroHistorial = btn.dataset.filtroSoporte;
-    renderizarHistorialGeneral(new Date());
+    const tpl = estadoPanel.plantillas.find((p) => p.id === btn.dataset.usarPlantilla);
+    if (tpl) {
+      dom.drawerComentarioInput.value = tpl.texto;
+      dom.drawerComentarioInput.focus();
+    }
   });
 
-  dom.buscarHistorial.addEventListener('input', (event) => {
-    estadoPanel.busquedaHistorial = event.target.value;
-    renderizarHistorialGeneral(new Date());
+  dom.formDrawerComentario.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const ticket = estadoPanel.tickets.find((t) => t.ticket_id === estadoPanel.ticketDetalleId);
+    if (!ticket) return;
+
+    mostrarFeedback(dom.drawerFeedback, '', '');
+    dom.btnDrawerComentar.disabled = true;
+    try {
+      await agregarComentarioTicket({ ticket, comentario: dom.drawerComentarioInput.value });
+      dom.drawerComentarioInput.value = '';
+      mostrarFeedback(dom.drawerFeedback, 'success', 'Actualización agregada al ticket.');
+    } catch (error) {
+      mostrarFeedback(dom.drawerFeedback, 'error', error.message || 'No se pudo guardar el comentario.');
+    } finally {
+      dom.btnDrawerComentar.disabled = false;
+    }
   });
 
-  // Usuarios: filtros y modal cambio de contraseña
+  dom.btnDrawerResolverConNota.addEventListener('click', async () => {
+    const ticket = estadoPanel.tickets.find((t) => t.ticket_id === estadoPanel.ticketDetalleId);
+    if (!ticket) return;
+    const texto = dom.drawerComentarioInput.value.trim();
+    if (!texto) {
+      mostrarFeedback(dom.drawerFeedback, 'error', 'Escribe una nota o selecciona una plantilla para resolver.');
+      return;
+    }
+    dom.btnDrawerResolverConNota.disabled = true;
+    try {
+      await cambiarEstadoTicketSoporte({
+        ticket,
+        nuevoEstado: ESTADOS_TICKET.RESUELTO,
+        notaResolucion: texto
+      });
+      dom.drawerComentarioInput.value = '';
+      mostrarFeedback(dom.drawerFeedback, 'success', 'Ticket marcado como Resuelto.');
+    } catch (error) {
+      mostrarFeedback(dom.drawerFeedback, 'error', error.message || 'No se pudo resolver el ticket.');
+    } finally {
+      dom.btnDrawerResolverConNota.disabled = false;
+    }
+  });
+
+  // CRM / Usuarios
   dom.buscarUsuarioNombre.addEventListener('input', (event) => {
     estadoPanel.busquedaUsuarioNombre = event.target.value;
-    renderizarUsuariosSoporte();
+    renderizarCrmUsuarios();
   });
-
   dom.buscarUsuarioArea.addEventListener('input', (event) => {
     estadoPanel.busquedaUsuarioArea = event.target.value;
-    renderizarUsuariosSoporte();
+    renderizarCrmUsuarios();
   });
-
   dom.listaUsuarios.addEventListener('click', (event) => {
     const btn = event.target.closest('[data-reset-user-id]');
     if (!btn) return;
     const usuario = estadoPanel.usuarios.find((u) => u.user_id === btn.dataset.resetUserId);
-    if (usuario) {
-      abrirModalClaveUsuario(usuario);
+    if (usuario) abrirModalClaveUsuario(usuario);
+  });
+
+  // Configuración: Plantillas
+  dom.formNuevaPlantilla.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const titulo = dom.inputPlantillaTitulo.value.trim();
+    const texto = dom.inputPlantillaTexto.value.trim();
+    if (!titulo || !texto) {
+      mostrarFeedback(dom.plantillasFeedback, 'error', 'Ingresa un título y texto para la plantilla.');
+      return;
     }
+    const actuales = obtenerPlantillasRespuesta();
+    actuales.push({ id: `tpl-${Date.now()}`, titulo, texto });
+    estadoPanel.plantillas = guardarPlantillasRespuesta(actuales);
+    dom.formNuevaPlantilla.reset();
+    mostrarFeedback(dom.plantillasFeedback, 'success', 'Plantilla guardada.');
+    renderizarConfiguracion();
   });
 
-  dom.btnGenerarClaveTemp.addEventListener('click', () => {
-    const clave = generarClaveTemporalLegible();
-    dom.inputUserPass.value = clave;
-    dom.inputUserPassConfirm.value = clave;
-    mostrarFeedback(
-      dom.feedbackModalClaveUsuario,
-      'info',
-      `Clave temporal generada: ${clave} (entrégalo al usuario después de guardar).`
-    );
+  dom.listaPlantillasConfig.addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-delete-tpl]');
+    if (!btn) return;
+    const filtradas = obtenerPlantillasRespuesta().filter((p) => p.id !== btn.dataset.deleteTpl);
+    estadoPanel.plantillas = guardarPlantillasRespuesta(filtradas);
+    renderizarConfiguracion();
   });
 
-  dom.formModalClaveUsuario.addEventListener('submit', manejarConfirmarClaveUsuario);
-  dom.btnCerrarModalClaveUsuario.addEventListener('click', cerrarModalClaveUsuario);
-  dom.btnCancelarModalClaveUsuario.addEventListener('click', cerrarModalClaveUsuario);
-
-  // Modal Clave Admin
-  dom.formModalClaveAdmin.addEventListener('submit', manejarConfirmarClaveAdmin);
-  dom.btnCerrarModalClaveAdmin.addEventListener('click', cerrarModalClaveAdmin);
-  dom.btnCancelarModalClaveAdmin.addEventListener('click', cerrarModalClaveAdmin);
+  dom.btnRestablecerPlantillas.addEventListener('click', () => {
+    estadoPanel.plantillas = restablecerPlantillasPorDefecto();
+    mostrarFeedback(dom.plantillasFeedback, 'success', 'Plantillas restauradas por defecto.');
+    renderizarConfiguracion();
+  });
 
   // Modal Estado
+  dom.modalEstadoTemplates.addEventListener('click', (event) => {
+    const btn = event.target.closest('[data-modal-plantilla]');
+    if (!btn) return;
+    const tpl = estadoPanel.plantillas.find((p) => p.id === btn.dataset.modalPlantilla);
+    if (tpl) {
+      dom.inputNotaResolucion.value = tpl.texto;
+      dom.inputNotaResolucion.focus();
+    }
+  });
   dom.formModalEstado.addEventListener('submit', manejarConfirmarEstado);
   dom.btnCerrarModalEstado.addEventListener('click', cerrarModalEstado);
   dom.btnCancelarModalEstado.addEventListener('click', cerrarModalEstado);
@@ -1284,6 +1708,25 @@ function enlazarEventos() {
     }
   });
 
+  // Modal Clave Usuario & Admin
+  dom.btnGenerarClaveTemp.addEventListener('click', () => {
+    const clave = generarClaveTemporalLegible();
+    dom.inputUserPass.value = clave;
+    dom.inputUserPassConfirm.value = clave;
+    mostrarFeedback(
+      dom.feedbackModalClaveUsuario,
+      'info',
+      `Clave temporal generada: ${clave}.`
+    );
+  });
+  dom.formModalClaveUsuario.addEventListener('submit', manejarConfirmarClaveUsuario);
+  dom.btnCerrarModalClaveUsuario.addEventListener('click', cerrarModalClaveUsuario);
+  dom.btnCancelarModalClaveUsuario.addEventListener('click', cerrarModalClaveUsuario);
+
+  dom.formModalClaveAdmin.addEventListener('submit', manejarConfirmarClaveAdmin);
+  dom.btnCerrarModalClaveAdmin.addEventListener('click', cerrarModalClaveAdmin);
+  dom.btnCancelarModalClaveAdmin.addEventListener('click', cerrarModalClaveAdmin);
+
   window.addEventListener('online', actualizarIndicadorConexion);
   window.addEventListener('offline', actualizarIndicadorConexion);
 }
@@ -1296,7 +1739,7 @@ async function inicializarSoporte() {
   if (estadoAdmin.usaClaveEjemplo) {
     dom.hintEjemplo.classList.remove('oculto');
     dom.hintEjemplo.textContent =
-      `Clave inicial por defecto: ${estadoAdmin.claveEjemplo}. Puedes personalizarla al ingresar con "Cambiar clave Admin".`;
+      `Clave inicial por defecto: ${estadoAdmin.claveEjemplo}. Puedes personalizarla en Configuración.`;
   }
 
   if (sessionStorage.getItem(CLAVE_SESION_SOPORTE) === '1') {

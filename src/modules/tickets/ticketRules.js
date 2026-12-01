@@ -960,3 +960,148 @@ export function calcularMetricasMensuales(tickets = [], ahora = new Date()) {
     distribucionPorArea
   };
 }
+
+/**
+ * Etapas operativas del tablero Kanban (compatibles con `estado` en Firestore:
+ * `abierto`, `en_proceso` y `esperando_cliente` corresponden a `estado === 'pendiente'`,
+ * mientras que `resuelto` corresponde a `estado === 'resuelto'`).
+ */
+export const ETAPAS_KANBAN = Object.freeze({
+  ABIERTO: 'abierto',
+  EN_PROCESO: 'en_proceso',
+  ESPERANDO_CLIENTE: 'esperando_cliente',
+  RESUELTO: 'resuelto'
+});
+
+export const ETAPAS_KANBAN_VALIDAS = Object.freeze(Object.values(ETAPAS_KANBAN));
+
+export const ETIQUETAS_ETAPA_KANBAN = Object.freeze({
+  [ETAPAS_KANBAN.ABIERTO]: 'Abierto',
+  [ETAPAS_KANBAN.EN_PROCESO]: 'En Proceso',
+  [ETAPAS_KANBAN.ESPERANDO_CLIENTE]: 'Esperando Cliente',
+  [ETAPAS_KANBAN.RESUELTO]: 'Resuelto',
+  [ESTADOS_TICKET.RECHAZADO]: 'Rechazado',
+  [ESTADOS_TICKET.NULO]: 'Nulo'
+});
+
+/**
+ * Determina la etapa operativa actual de un ticket para el tablero Kanban y badges semánticos.
+ * Mantiene compatibilidad total con tickets creados antes de la Fase 1.
+ *
+ * @param {object} ticket
+ * @returns {string}
+ */
+export function obtenerEtapaOperativaTicket(ticket) {
+  const estado = ticket?.estado;
+  if (estado === ESTADOS_TICKET.RESUELTO) {
+    return ETAPAS_KANBAN.RESUELTO;
+  }
+  if (estado === ESTADOS_TICKET.RECHAZADO || estado === ESTADOS_TICKET.NULO) {
+    return estado;
+  }
+  const etapaGuardada = typeof ticket?.etapa_operativa === 'string' ? ticket.etapa_operativa.trim() : '';
+  if (
+    etapaGuardada === ETAPAS_KANBAN.ABIERTO ||
+    etapaGuardada === ETAPAS_KANBAN.EN_PROCESO ||
+    etapaGuardada === ETAPAS_KANBAN.ESPERANDO_CLIENTE
+  ) {
+    return etapaGuardada;
+  }
+  return ETAPAS_KANBAN.ABIERTO;
+}
+
+/**
+ * Retorna la etiqueta legible SaaS del estado/etapa de un ticket.
+ *
+ * @param {object} ticket
+ * @returns {string}
+ */
+export function obtenerEtiquetaEstadoTicket(ticket) {
+  const etapa = obtenerEtapaOperativaTicket(ticket);
+  return ETIQUETAS_ETAPA_KANBAN[etapa] || 'Abierto';
+}
+
+function escaparCeldaCsv(valor, separador = ';') {
+  const texto = String(valor ?? '');
+  const requiereComillas =
+    texto.includes(separador) ||
+    texto.includes('"') ||
+    texto.includes('\n') ||
+    texto.includes('\r');
+  if (!requiereComillas) {
+    return texto;
+  }
+  return `"${texto.replace(/"/g, '""')}"`;
+}
+
+function formatearFechaCsvSantiago(valor) {
+  const fecha = normalizarFechaOpcional(valor);
+  if (!fecha) return '';
+  return new Intl.DateTimeFormat('es-CL', {
+    timeZone: ZONA_HORARIA_OBJETIVO,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23'
+  }).format(fecha);
+}
+
+/**
+ * Genera el contenido CSV compatible con Excel (UTF-8 con BOM y delimitador `;`)
+ * a partir de una lista de tickets filtrados.
+ *
+ * @param {Array<object>} [tickets=[]]
+ * @param {{ separador?: string, incluirBom?: boolean }} [opciones={}]
+ * @returns {string}
+ */
+export function generarCsvTickets(tickets = [], opciones = {}) {
+  const separador = opciones.separador || ';';
+  const incluirBom = opciones.incluirBom !== false;
+
+  const encabezados = [
+    'ID Ticket',
+    'Estado Base',
+    'Etapa Operativa',
+    'Prioridad',
+    'Asunto',
+    'Descripción',
+    'Código Usuario',
+    'Solicitante',
+    'Área de Trabajo',
+    'Creado en (Santiago)',
+    'Vence en (Santiago)',
+    'Límite Máximo 48h',
+    'Resuelto en (Santiago)',
+    'Extensiones',
+    'Nota / Resolución'
+  ];
+
+  const filas = [encabezados.map((h) => escaparCeldaCsv(h, separador)).join(separador)];
+
+  for (const t of tickets) {
+    const fila = [
+      t?.ticket_id || '',
+      t?.estado || '',
+      obtenerEtiquetaEstadoTicket(t),
+      t?.prioridad || 'normal',
+      t?.titulo || '',
+      t?.descripcion || '',
+      t?.user_id || '',
+      t?.nombre_apellido || '',
+      t?.area_trabajo || '',
+      formatearFechaCsvSantiago(t?.creado_en),
+      formatearFechaCsvSantiago(t?.vence_en),
+      formatearFechaCsvSantiago(t?.limite_maximo_en),
+      formatearFechaCsvSantiago(t?.resuelto_en),
+      Number(t?.extensiones_count || 0),
+      t?.nota_resolucion || ''
+    ];
+    filas.push(fila.map((c) => escaparCeldaCsv(c, separador)).join(separador));
+  }
+
+  const cuerpo = filas.join('\r\n');
+  return incluirBom ? `\uFEFF${cuerpo}` : cuerpo;
+}

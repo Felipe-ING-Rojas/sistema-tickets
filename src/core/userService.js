@@ -6,14 +6,19 @@
  * - Gestión de contraseña propia del Administrador (`configuracion/admin` o almacenamiento local).
  */
 
-import { construirDocumentoUsuario } from '../schemas/firestoreSchema.js';
-import { crearHashPassword, verificarHashPassword } from '../utils/authCrypto.js';
+import { construirDocumentoUsuario } from './firestoreSchema.js';
+import {
+  comparacionConstante,
+  crearHashPassword,
+  sha256Hex,
+  verificarHashPassword
+} from './authCrypto.js';
 import {
   esCodigoUsuarioValido,
   normalizarFechaOpcional,
   validarPassword,
   validarRegistroUsuario
-} from '../utils/ticketRules.js';
+} from '../modules/tickets/ticketRules.js';
 import {
   COLECCIONES,
   notificarCambioLocal,
@@ -398,7 +403,7 @@ async function leerConfigAdmin() {
 export async function obtenerEstadoPasswordAdmin() {
   const contexto = await obtenerContextoDatos();
   const configGuardada = await leerConfigAdmin();
-  const tienePasswordPersonalizada = Boolean(configGuardada?.password_hash && configGuardada?.password_salt);
+  const tienePasswordPersonalizada = Boolean(configGuardada?.password_hash);
 
   return {
     tienePasswordPersonalizada,
@@ -408,8 +413,9 @@ export async function obtenerEstadoPasswordAdmin() {
 }
 
 /**
- * Verifica la contraseña del Administrador contra la contraseña almacenada
- * (o contra la clave inicial configurada en `soporteConfig.claveAcceso` si aún no se personalizó).
+ * Verifica la contraseña del Administrador comparando su hash SHA-256
+ * (contra `configuracion/admin` / almacenamiento local, o contra el hash SHA-256
+ * de la clave inicial en `soporteConfig.claveAcceso` si aún no se ha personalizado).
  *
  * @param {string} claveIngresada
  * @returns {Promise<boolean>}
@@ -419,12 +425,16 @@ export async function verificarPasswordAdmin(claveIngresada) {
   if (!clave) return false;
 
   const configGuardada = await leerConfigAdmin();
-  if (configGuardada?.password_hash && configGuardada?.password_salt) {
-    return verificarHashPassword(clave, configGuardada.password_hash, configGuardada.password_salt);
+  if (configGuardada?.password_hash) {
+    return verificarHashPassword(clave, configGuardada.password_hash, configGuardada.password_salt || '');
   }
 
   const contexto = await obtenerContextoDatos();
-  return clave.trim() === contexto.claveSoporte;
+  const [hashIngresada, hashInicial] = await Promise.all([
+    sha256Hex(clave.trim()),
+    sha256Hex(String(contexto.claveSoporte || '').trim())
+  ]);
+  return comparacionConstante(hashIngresada, hashInicial);
 }
 
 /**

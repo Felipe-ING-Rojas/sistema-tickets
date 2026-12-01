@@ -1,7 +1,7 @@
 /**
- * Utilidades criptográficas ligeras para hash de contraseñas en cliente (SHA-256 + salt aleatorio).
- * Usa Web Crypto API en contextos seguros (HTTPS / localhost / 127.0.0.1) con fallback
- * puro en JavaScript para redes locales HTTP sin TLS.
+ * Utilidades criptográficas para hash de contraseñas en cliente (SHA-256 + sal aleatoria).
+ * Usa Web Crypto API (`crypto.subtle.digest('SHA-256', ...)`) en contextos seguros
+ * (HTTPS / localhost / 127.0.0.1) con fallback puro en JavaScript para HTTP sin TLS.
  */
 
 const ITERACIONES_ESTIRAMIENTO = 1000;
@@ -100,7 +100,31 @@ function sha256FallbackBytes(data) {
   return out;
 }
 
-async function calcularSha256Hex(texto) {
+/**
+ * Comparación en tiempo constante de dos cadenas hexadecimales.
+ *
+ * @param {string} a
+ * @param {string} b
+ * @returns {boolean}
+ */
+export function comparacionConstante(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length || a.length === 0) {
+    return false;
+  }
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+/**
+ * Calcula el digest SHA-256 en hexadecimal usando `crypto.subtle.digest('SHA-256', ...)`.
+ *
+ * @param {string} texto
+ * @returns {Promise<string>}
+ */
+export async function sha256Hex(texto) {
   const bytes = textoABytes(texto);
   if (globalThis.crypto?.subtle) {
     const buffer = await globalThis.crypto.subtle.digest('SHA-256', bytes);
@@ -126,7 +150,7 @@ export function generarSalt() {
 }
 
 /**
- * Deriva el hash de una contraseña con sal e iteraciones.
+ * Deriva el hash de una contraseña con sal e iteraciones SHA-256.
  *
  * @param {string} password
  * @param {string} [salt]
@@ -137,31 +161,28 @@ export async function crearHashPassword(password, salt = generarSalt()) {
   let actual = `${salt}:${clave}`;
 
   for (let i = 0; i < ITERACIONES_ESTIRAMIENTO; i += 1) {
-    actual = await calcularSha256Hex(`${salt}:${actual}`);
+    actual = await sha256Hex(`${salt}:${actual}`);
   }
 
   return { hash: actual, salt };
 }
 
 /**
- * Verifica una contraseña en texto plano contra un par `{ hash, salt }` almacenado.
+ * Verifica una contraseña contra un par `{ hash, salt }` o un hash SHA-256 directo.
  *
  * @param {string} password
  * @param {string} hashEsperado
- * @param {string} salt
+ * @param {string} [salt]
  * @returns {Promise<boolean>}
  */
-export async function verificarHashPassword(password, hashEsperado, salt) {
-  if (!hashEsperado || !salt || typeof password !== 'string') {
+export async function verificarHashPassword(password, hashEsperado, salt = '') {
+  if (!hashEsperado || typeof password !== 'string') {
     return false;
+  }
+  if (!salt) {
+    const digest = await sha256Hex(password);
+    return comparacionConstante(digest, hashEsperado);
   }
   const { hash } = await crearHashPassword(password, salt);
-  if (hash.length !== hashEsperado.length) {
-    return false;
-  }
-  let diff = 0;
-  for (let i = 0; i < hash.length; i += 1) {
-    diff |= hash.charCodeAt(i) ^ hashEsperado.charCodeAt(i);
-  }
-  return diff === 0;
+  return comparacionConstante(hash, hashEsperado);
 }

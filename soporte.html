@@ -3,19 +3,19 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Sistema de Tickets · Panel de Soporte</title>
+  <title>NexaDesk · Workspace Interno</title>
   <link rel="stylesheet" href="./src/styles/main.css">
   <link rel="stylesheet" href="./src/styles/support.css">
 </head>
 <body>
-  <!-- Protección de acceso básica del Panel de Soporte -->
+  <!-- Acceso restringido al Workspace Interno -->
   <section id="pantalla-acceso-soporte" class="registro-overlay" aria-labelledby="titulo-acceso-soporte">
     <div class="registro-card">
-      <span class="registro-badge">Área Restringida · Equipo de Soporte</span>
-      <h1 id="titulo-acceso-soporte">Acceso al Panel de Soporte</h1>
+      <span class="registro-badge">Workspace Interno · NexaDesk</span>
+      <h1 id="titulo-acceso-soporte">Ingreso de Administración y Soporte</h1>
       <p>
-        Ingresa la clave de acceso del equipo de soporte para gestionar tickets, revisar métricas
-        mensuales y atender alertas prioritarias.
+        Accede al centro operativo de tickets, métricas SLA en tiempo real, directorio de clientes
+        y configuración de seguridad.
       </p>
 
       <form id="form-acceso-soporte" class="form-stack" novalidate>
@@ -25,7 +25,7 @@
             id="soporte-clave"
             name="clave"
             type="password"
-            placeholder="Ingresa la clave de soporte"
+            placeholder="Ingresa la clave de administración"
             autocomplete="current-password"
             required
           >
@@ -35,173 +35,469 @@
         <div id="acceso-feedback" class="feedback oculto" role="alert"></div>
 
         <button id="btn-ingresar-soporte" type="submit" class="btn-primary">
-          Ingresar al Panel
+          Ingresar al Workspace
         </button>
 
-        <a href="./index.html" class="sidebar-link" style="background: transparent; color: var(--text-secondary); border-color: var(--border-color);">
-          Volver a Vista de Usuario
+        <a href="./index.html" class="btn-secondary">
+          Ir al Portal de Clientes
         </a>
       </form>
     </div>
   </section>
 
-  <!-- Dashboard de Soporte -->
-  <div id="panel-soporte" class="support-layout oculto">
-    <aside class="support-sidebar" aria-label="Navegación del panel de soporte">
+  <!-- App Shell SaaS -->
+  <div id="panel-soporte" class="app-shell oculto">
+    <div id="sidebar-mobile-backdrop" class="sidebar-mobile-backdrop" aria-hidden="true"></div>
+
+    <!-- Sidebar izquierda colapsable -->
+    <aside id="app-sidebar" class="app-sidebar" aria-label="Navegación principal del workspace">
       <div>
-        <div class="sidebar-brand">
-          <h1>Panel de Soporte</h1>
-          <span>America/Santiago · Tiempo real</span>
+        <div class="sidebar-top-row">
+          <div class="sidebar-brand-wrap">
+            <span class="sidebar-logo" aria-hidden="true">ND</span>
+            <div class="sidebar-brand-text">
+              <h1>NexaDesk</h1>
+              <span>ERP · CRM · Mesa de Ayuda</span>
+            </div>
+          </div>
+          <button
+            id="btn-sidebar-collapse"
+            type="button"
+            class="btn-sidebar-collapse"
+            title="Colapsar barra lateral"
+            aria-label="Colapsar barra lateral"
+          >
+            ⇄
+          </button>
         </div>
 
+        <div class="sidebar-section-label">Workspace</div>
         <nav class="sidebar-nav">
-          <button type="button" class="nav-item activo" data-vista="home">
-            <span>Inicio (Home)</span>
+          <button type="button" class="nav-item activo" data-vista="dashboard" title="Dashboard">
+            <span class="nav-item-main">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <rect x="3" y="3" width="7" height="9" rx="1.5"/>
+                <rect x="14" y="3" width="7" height="5" rx="1.5"/>
+                <rect x="14" y="12" width="7" height="9" rx="1.5"/>
+                <rect x="3" y="16" width="7" height="5" rx="1.5"/>
+              </svg>
+              <span class="nav-label">Dashboard</span>
+            </span>
           </button>
-          <button type="button" class="nav-item" data-vista="nuevos">
-            <span>Tickets Nuevos</span>
-            <span id="badge-nav-nuevos" class="nav-count">0</span>
-          </button>
-          <button type="button" class="nav-item" data-vista="pendientes">
-            <span>Pendientes</span>
+
+          <button type="button" class="nav-item" data-vista="tickets" title="Tickets">
+            <span class="nav-item-main">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/>
+                <rect x="9" y="3" width="6" height="4" rx="1"/>
+                <path d="M9 12h6M9 16h4"/>
+              </svg>
+              <span class="nav-label">Tickets</span>
+            </span>
             <span class="nav-badges">
               <span id="badge-nav-vencidos" class="nav-count nav-count-danger oculto">0</span>
               <span id="badge-nav-pendientes" class="nav-count">0</span>
             </span>
           </button>
-          <button type="button" class="nav-item" data-vista="historial">
-            <span>Historial General</span>
-            <span id="badge-nav-historial" class="nav-count">0</span>
+
+          <button type="button" class="nav-item" data-vista="crm" title="Clientes (CRM)">
+            <span class="nav-item-main">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
+                <circle cx="9" cy="7" r="4"/>
+                <path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>
+              </svg>
+              <span class="nav-label">Clientes (CRM)</span>
+            </span>
+            <span class="nav-badges">
+              <span id="badge-nav-usuarios" class="nav-count">0</span>
+            </span>
           </button>
-          <button type="button" class="nav-item" data-vista="usuarios">
-            <span>Usuarios</span>
-            <span id="badge-nav-usuarios" class="nav-count">0</span>
+
+          <button type="button" class="nav-item" data-vista="erp" title="Operaciones e Inventario (ERP)">
+            <span class="nav-item-main">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
+                <polyline points="3.27 6.96 12 12.01 20.73 6.96"/>
+                <line x1="12" y1="22.08" x2="12" y2="12"/>
+              </svg>
+              <span class="nav-label">Operaciones (ERP)</span>
+            </span>
+            <span class="nav-badges">
+              <span class="nav-phase-tag">Fase 3</span>
+            </span>
+          </button>
+
+          <button type="button" class="nav-item" data-vista="configuracion" title="Configuración">
+            <span class="nav-item-main">
+              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <circle cx="12" cy="12" r="3"/>
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09c-.658.003-1.25.396-1.51 1z"/>
+              </svg>
+              <span class="nav-label">Configuración</span>
+            </span>
           </button>
         </nav>
       </div>
 
       <div class="sidebar-footer">
-        <div id="soporte-conn-pill" class="conn-pill local" role="status" aria-live="polite">
-          <span class="conn-dot" aria-hidden="true"></span>
-          <span id="soporte-conn-text">Inicializando...</span>
-        </div>
-        <button id="btn-cambiar-clave-admin" type="button" class="sidebar-link">Cambiar clave Admin</button>
-        <a href="./index.html" class="sidebar-link">Ir a Vista de Usuario</a>
-        <button id="btn-bloquear-soporte" type="button" class="btn-lock">Bloquear Panel</button>
+        <a href="./index.html" class="sidebar-link" title="Ir al Portal de Clientes">
+          <span>↗</span>
+          <span class="sidebar-footer-text">Portal de Clientes</span>
+        </a>
+        <button id="btn-bloquear-soporte" type="button" class="btn-lock" title="Bloquear Workspace">
+          <span>🔒</span>
+          <span class="sidebar-footer-text">Bloquear Sesión</span>
+        </button>
       </div>
     </aside>
 
-    <main class="support-main">
-      <div id="soporte-banner-config" class="banner-config oculto" style="width: 100%; margin: 0;" role="status">
-        <strong>Modo local temporal:</strong>
-        <span id="soporte-banner-config-texto"></span>
-      </div>
-
-      <!-- Alerta prioritaria al ingresar (> 24 horas en estado pendiente) -->
-      <section id="alerta-vencidos-24h" class="alerta-prioritaria oculto" aria-live="assertive">
-        <div class="alerta-header">
-          <div class="alerta-titulo-wrap">
-            <span class="alerta-pill">Alerta prioritaria &gt; 24 h</span>
-            <h2 id="alerta-vencidos-titulo" class="alerta-titulo"></h2>
+    <!-- Área principal del Workspace -->
+    <div class="workspace-main">
+      <!-- Topbar -->
+      <header class="workspace-topbar">
+        <div class="topbar-left">
+          <button id="btn-mobile-menu" type="button" class="btn-mobile-menu" aria-label="Abrir menú">
+            ☰
+          </button>
+          <div class="topbar-heading">
+            <h2 id="topbar-view-title">Dashboard</h2>
+            <p id="topbar-view-subtitle">Resumen operativo y cumplimiento SLA (America/Santiago)</p>
           </div>
-          <button id="btn-ir-pendientes-alerta" type="button" class="btn-action btn-action-rechazar">
-            Ver en Pendientes
+        </div>
+
+        <div class="topbar-right">
+          <div class="global-search-box">
+            <svg class="global-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"/>
+              <path d="m21 21-4.35-4.35"/>
+            </svg>
+            <input
+              id="global-search-input"
+              class="global-search-input"
+              type="search"
+              placeholder="Buscar ticket, USR-XXXXXX, área..."
+              aria-label="Búsqueda global rápida"
+            >
+            <kbd class="kbd-shortcut">Ctrl+K</kbd>
+          </div>
+
+          <div id="soporte-conn-pill" class="conn-pill local" role="status" aria-live="polite">
+            <span class="conn-dot" aria-hidden="true"></span>
+            <span id="soporte-conn-text">Inicializando...</span>
+          </div>
+
+          <button id="btn-topbar-export-csv" type="button" class="btn-secondary">
+            Exportar CSV
           </button>
         </div>
-        <div id="alerta-vencidos-lista" class="alerta-lista"></div>
-      </section>
+      </header>
 
-      <!-- Vista: Inicio (Home) -->
-      <section id="vista-home" class="panel-vista" aria-labelledby="titulo-vista-home">
-        <div class="view-header">
-          <div>
-            <h2 id="titulo-vista-home">Resumen Mensual de Soporte</h2>
-            <p id="home-periodo-texto">Mes calendario actual en America/Santiago</p>
+      <main class="workspace-content">
+        <div id="soporte-banner-config" class="banner-config oculto" style="width: 100%; margin: 0;" role="status">
+          <strong>Modo local temporal:</strong>
+          <span id="soporte-banner-config-texto"></span>
+        </div>
+
+        <!-- Alerta prioritaria > 24 h -->
+        <section id="alerta-vencidos-24h" class="alerta-prioritaria oculto" aria-live="assertive">
+          <div class="alerta-header">
+            <div class="alerta-titulo-wrap">
+              <span class="alerta-pill">Alerta SLA &gt; 24 h</span>
+              <h3 id="alerta-vencidos-titulo" class="alerta-titulo"></h3>
+            </div>
+            <button id="btn-ir-pendientes-alerta" type="button" class="btn-action btn-action-rechazar">
+              Ver vencidos en Tickets
+            </button>
+          </div>
+          <div id="alerta-vencidos-lista" class="alerta-lista"></div>
+        </section>
+
+        <!-- Vista 1: Dashboard -->
+        <section id="vista-dashboard" class="panel-vista" aria-labelledby="topbar-view-title">
+          <div id="home-metrics-grid" class="metrics-grid"></div>
+          <div id="home-sla-grid" class="sla-grid" style="margin-top: 14px;"></div>
+          <div id="home-charts-grid" class="charts-grid" style="margin-top: 14px;"></div>
+        </section>
+
+        <!-- Vista 2: Tickets (Mesa de ayuda operativa con Tabla + Kanban) -->
+        <section id="vista-tickets" class="panel-vista oculto" aria-label="Mesa de ayuda operativa">
+          <div class="tickets-toolbar-card">
+            <div class="tickets-toolbar-top">
+              <div id="tickets-scope-tabs" class="filter-tabs" style="margin-bottom: 0;"></div>
+
+              <div class="tickets-toolbar-filters">
+                <div class="view-switcher" role="group" aria-label="Cambiar vista de tickets">
+                  <button id="btn-vista-tabla" type="button" class="view-switch-btn activo" data-ticket-view="tabla">
+                    Tabla
+                  </button>
+                  <button id="btn-vista-kanban" type="button" class="view-switch-btn" data-ticket-view="kanban">
+                    Kanban
+                  </button>
+                </div>
+
+                <button id="btn-tickets-export-csv" type="button" class="btn-secondary">
+                  Exportar CSV
+                </button>
+              </div>
+            </div>
+
+            <div class="tickets-toolbar-filters">
+              <select id="filtro-ticket-etapa" class="filter-select" aria-label="Filtrar por estado o etapa">
+                <option value="todas">Estado: Todos</option>
+                <option value="abierto">Abierto</option>
+                <option value="en_proceso">En Proceso</option>
+                <option value="esperando_cliente">Esperando Cliente</option>
+                <option value="resuelto">Resuelto</option>
+                <option value="rechazado">Rechazado</option>
+                <option value="nulo">Nulo</option>
+              </select>
+
+              <select id="filtro-ticket-prioridad" class="filter-select" aria-label="Filtrar por prioridad">
+                <option value="todas">Prioridad: Todas</option>
+                <option value="urgente">Urgente</option>
+                <option value="alta">Alta</option>
+                <option value="normal">Media</option>
+                <option value="baja">Baja</option>
+              </select>
+
+              <select id="filtro-ticket-area" class="filter-select" aria-label="Filtrar por área de trabajo">
+                <option value="todas">Área: Todas</option>
+              </select>
+
+              <span id="tickets-resultados-count" class="field-hint" style="margin-left: auto;">0 ticket(s)</span>
+            </div>
+          </div>
+
+          <div id="tickets-feedback" class="feedback oculto" style="margin-top: 12px;" role="status"></div>
+
+          <!-- Vista Tabla -->
+          <div id="tickets-tabla-wrap" class="tickets-table-card" style="margin-top: 14px;">
+            <div class="table-scroll">
+              <table class="saas-table">
+                <thead>
+                  <tr>
+                    <th>Ticket</th>
+                    <th>Solicitante / Área</th>
+                    <th>Prioridad</th>
+                    <th>Estado</th>
+                    <th>SLA / Plazo</th>
+                    <th>Creado</th>
+                    <th>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="tickets-tabla-body"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Vista Tablero Kanban -->
+          <div id="tickets-kanban-wrap" class="kanban-board oculto" style="margin-top: 14px;"></div>
+        </section>
+
+        <!-- Vista 3: Clientes (CRM) - Fase 2 Preview + Directorio operativo -->
+        <section id="vista-crm" class="panel-vista oculto" aria-label="Clientes CRM">
+          <div class="phase-banner">
+            <div>
+              <span class="phase-banner-badge">Módulo CRM · Próximamente en Fase 2</span>
+              <h3>Clientes y Cuentas Corporativas</h3>
+              <p>
+                En Fase 2 se incorporará ficha 360° de cuentas, contratos SLA personalizados, contactos múltiples y trazabilidad comercial.
+                Por ahora ya puedes gestionar el directorio activo de solicitantes y restablecer sus claves.
+              </p>
+            </div>
+          </div>
+
+          <div id="crm-resumen-grid" class="metrics-grid" style="margin-top: 16px;"></div>
+
+          <div class="panel" style="margin-top: 16px;">
+            <div class="panel-header">
+              <div>
+                <h3 class="panel-title">Directorio de Clientes y Solicitantes</h3>
+                <p class="panel-subtitle">Busca por nombre, código USR-XXXXXX o área para gestionar credenciales.</p>
+              </div>
+            </div>
+
+            <div class="toolbar-usuarios">
+              <input
+                id="usuarios-buscar-nombre"
+                class="search-input"
+                type="search"
+                placeholder="Buscar por Nombre y Apellido o código USR-XXXXXX..."
+                aria-label="Buscar usuario por nombre o código"
+              >
+              <input
+                id="usuarios-buscar-area"
+                class="search-input"
+                type="search"
+                placeholder="Filtrar por Área de trabajo..."
+                aria-label="Filtrar usuario por área de trabajo"
+              >
+            </div>
+
+            <div id="usuarios-feedback" class="feedback oculto" style="margin-bottom: 14px;" role="status"></div>
+            <div id="lista-usuarios-soporte" class="ticket-list"></div>
+          </div>
+        </section>
+
+        <!-- Vista 4: Operaciones e Inventario (ERP) - Fase 3 Preview -->
+        <section id="vista-erp" class="panel-vista oculto" aria-label="Operaciones e Inventario ERP">
+          <div class="phase-banner">
+            <div>
+              <span class="phase-banner-badge">Módulo ERP · Próximamente en Fase 3</span>
+              <h3>Operaciones, Inventario y Activos</h3>
+              <p>
+                Espacio reservado para la integración operativa con control de stock, activos asignados por usuario/área y órdenes de trabajo.
+              </p>
+            </div>
+          </div>
+
+          <div class="erp-grid" style="margin-top: 16px;">
+            <article class="erp-card">
+              <span class="badge badge-etapa-abierto" style="align-self: flex-start;">Fase 3 · Inventario</span>
+              <h4>Catálogo de Productos y Stock</h4>
+              <p>Control de existencias mínimas, bodegas por sucursal, alertas de reposición y trazabilidad de entregas asociadas a tickets.</p>
+            </article>
+            <article class="erp-card">
+              <span class="badge badge-etapa-en_proceso" style="align-self: flex-start;">Fase 3 · Activos TI</span>
+              <h4>Asignación de Activos</h4>
+              <p>Vinculación directa de equipos, licencias y hardware a cada código <code>USR-XXXXXX</code> y área de trabajo.</p>
+            </article>
+            <article class="erp-card">
+              <span class="badge badge-etapa-esperando_cliente" style="align-self: flex-start;">Fase 3 · Finanzas</span>
+              <h4>Órdenes y Centros de Costo</h4>
+              <p>Imputación de horas técnicas, repuestos y compras a centros de costo por departamento en tiempo real.</p>
+            </article>
+          </div>
+        </section>
+
+        <!-- Vista 5: Configuración -->
+        <section id="vista-configuracion" class="panel-vista oculto" aria-label="Configuración del sistema">
+          <div class="settings-grid">
+            <article class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3 class="panel-title">Seguridad de Administración</h3>
+                  <p class="panel-subtitle">Contraseña almacenada con hash SHA-256 + sal aleatoria.</p>
+                </div>
+              </div>
+
+              <p id="config-admin-estado" class="sla-note" style="margin-bottom: 14px;">
+                Verificando estado de credenciales...
+              </p>
+
+              <button id="btn-cambiar-clave-admin" type="button" class="btn-primary">
+                Cambiar clave Admin
+              </button>
+
+              <div class="sla-note" style="margin-top: 16px;">
+                <strong>Base de datos y Auth:</strong>
+                <span id="config-motor-info">Verificando conexión...</span>
+              </div>
+            </article>
+
+            <article class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3 class="panel-title">Plantillas de Respuesta Rápida</h3>
+                  <p class="panel-subtitle">Disponibles en el detalle de ticket para responder en un clic.</p>
+                </div>
+                <button id="btn-restablecer-plantillas" type="button" class="btn-secondary">
+                  Restaurar defecto
+                </button>
+              </div>
+
+              <div id="lista-plantillas-config" class="ticket-list" style="margin-bottom: 16px;"></div>
+
+              <form id="form-nueva-plantilla" class="form-stack" novalidate>
+                <div class="field">
+                  <label for="plantilla-titulo">Título de la plantilla</label>
+                  <input id="plantilla-titulo" type="text" maxlength="80" placeholder="Ej. Escalado a nivel 2" required>
+                </div>
+                <div class="field">
+                  <label for="plantilla-texto">Texto de respuesta</label>
+                  <textarea id="plantilla-texto" rows="3" maxlength="1000" placeholder="Mensaje predefinido para el cliente..." required></textarea>
+                </div>
+                <div id="plantillas-feedback" class="feedback oculto" role="status"></div>
+                <button type="submit" class="btn-primary">Guardar plantilla</button>
+              </form>
+            </article>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Drawer lateral: Detalle completo de Ticket + Timeline + Plantillas -->
+  <div id="drawer-ticket-detalle" class="drawer-backdrop oculto" role="dialog" aria-modal="true" aria-labelledby="drawer-ticket-titulo">
+    <div class="drawer-panel">
+      <div class="drawer-header">
+        <div>
+          <span id="drawer-ticket-id" class="ticket-id">TCK</span>
+          <h3 id="drawer-ticket-titulo" style="margin: 4px 0 6px; font-size: 1.08rem;">Detalle del Ticket</h3>
+          <div id="drawer-ticket-badges" class="ticket-badges"></div>
+        </div>
+        <button id="btn-cerrar-drawer" type="button" class="btn-close" aria-label="Cerrar detalle">×</button>
+      </div>
+
+      <div class="drawer-body">
+        <div class="drawer-section">
+          <h4>Descripción de la solicitud</h4>
+          <p id="drawer-ticket-desc" class="ticket-desc" style="margin: 0;"></p>
+        </div>
+
+        <div class="drawer-section">
+          <h4>Datos y SLA</h4>
+          <div id="drawer-ticket-meta" class="drawer-meta-grid"></div>
+        </div>
+
+        <div class="drawer-section">
+          <h4>Acciones rápidas y etapa</h4>
+          <div class="form-stack">
+            <div class="field">
+              <label for="drawer-select-etapa">Etapa operativa</label>
+              <select id="drawer-select-etapa" class="filter-select">
+                <option value="abierto">Abierto</option>
+                <option value="en_proceso">En Proceso</option>
+                <option value="esperando_cliente">Esperando Cliente</option>
+                <option value="resuelto">Resuelto</option>
+              </select>
+            </div>
+            <div id="drawer-action-buttons" class="ticket-actions" style="margin-top: 0; padding-top: 0; border-top: none;"></div>
           </div>
         </div>
 
-        <div id="home-metrics-grid" class="metrics-grid" style="margin-top: 18px;"></div>
-        <div id="home-sla-grid" class="sla-grid" style="margin-top: 16px;"></div>
-        <div id="home-charts-grid" class="charts-grid" style="margin-top: 16px;"></div>
-      </section>
-
-      <!-- Vista: Tickets Nuevos (Hoy 00:00 - 23:59) -->
-      <section id="vista-nuevos" class="panel-vista oculto" aria-labelledby="titulo-vista-nuevos">
-        <div class="view-header">
-          <div>
-            <h2 id="titulo-vista-nuevos">Tickets Nuevos (Hoy)</h2>
-            <p id="nuevos-subtitulo">Tickets creados hoy entre 00:00 y 23:59 (America/Santiago) en estado pendiente.</p>
-          </div>
-        </div>
-        <div id="lista-nuevos" class="ticket-list" style="margin-top: 18px;"></div>
-      </section>
-
-      <!-- Vista: Tickets Pendientes (Días anteriores, ordenados por urgencia) -->
-      <section id="vista-pendientes" class="panel-vista oculto" aria-labelledby="titulo-vista-pendientes">
-        <div class="view-header">
-          <div>
-            <h2 id="titulo-vista-pendientes">Tickets Pendientes (Días Anteriores)</h2>
-            <p>Migrados automáticamente tras el cambio de día a las 00:00, ordenados por urgencia y resaltando los vencidos (&gt; 24 h).</p>
-          </div>
-        </div>
-        <div id="lista-pendientes" class="ticket-list" style="margin-top: 18px;"></div>
-      </section>
-
-      <!-- Vista: Historial General -->
-      <section id="vista-historial" class="panel-vista oculto" aria-labelledby="titulo-vista-historial">
-        <div class="view-header">
-          <div>
-            <h2 id="titulo-vista-historial">Historial General</h2>
-            <p>Consulta completa de tickets registrados y sus resoluciones.</p>
-          </div>
+        <div class="drawer-section">
+          <h4>Responder con Plantillas Rápidas</h4>
+          <div id="drawer-template-chips" class="template-chips"></div>
+          <form id="form-drawer-comentario" class="form-stack" novalidate>
+            <div class="field">
+              <textarea
+                id="drawer-comentario-input"
+                rows="3"
+                maxlength="2000"
+                placeholder="Escribe una actualización o selecciona una plantilla..."
+                required
+              ></textarea>
+            </div>
+            <div id="drawer-feedback" class="feedback oculto" role="status"></div>
+            <div style="display: flex; flex-wrap: wrap; gap: 8px;">
+              <button id="btn-drawer-comentar" type="submit" class="btn-primary">
+                Agregar actualización
+              </button>
+              <button id="btn-drawer-resolver-con-nota" type="button" class="btn-action btn-action-resolver" style="padding: 9px 14px;">
+                Resolver con esta nota
+              </button>
+            </div>
+          </form>
         </div>
 
-        <div class="panel" style="margin-top: 18px;">
-          <div class="toolbar-historial">
-            <input
-              id="historial-buscar"
-              class="search-input"
-              type="search"
-              placeholder="Buscar por ticket, usuario, área o asunto..."
-              aria-label="Buscar tickets en historial"
-            >
-            <div id="soporte-historial-filtros" class="filter-tabs" style="margin-bottom: 0;"></div>
-          </div>
-          <div id="lista-historial-soporte" class="ticket-list"></div>
+        <div class="drawer-section">
+          <h4>Línea de tiempo</h4>
+          <div id="drawer-timeline" class="timeline-list"></div>
         </div>
-      </section>
-
-      <!-- Vista: Usuarios (gestión de contraseñas por nombre y área) -->
-      <section id="vista-usuarios" class="panel-vista oculto" aria-labelledby="titulo-vista-usuarios">
-        <div class="view-header">
-          <div>
-            <h2 id="titulo-vista-usuarios">Gestión de Usuarios</h2>
-            <p>Busca por Nombre y Área de trabajo para restablecer la contraseña de un usuario si la olvidó.</p>
-          </div>
-        </div>
-
-        <div class="panel" style="margin-top: 18px;">
-          <div class="toolbar-usuarios">
-            <input
-              id="usuarios-buscar-nombre"
-              class="search-input"
-              type="search"
-              placeholder="Buscar por Nombre y Apellido o código USR-XXXXXX..."
-              aria-label="Buscar usuario por nombre o código"
-            >
-            <input
-              id="usuarios-buscar-area"
-              class="search-input"
-              type="search"
-              placeholder="Filtrar por Área de trabajo..."
-              aria-label="Filtrar usuario por área de trabajo"
-            >
-          </div>
-          <div id="usuarios-feedback" class="feedback oculto" style="margin-bottom: 14px;" role="status"></div>
-          <div id="lista-usuarios-soporte" class="ticket-list"></div>
-        </div>
-      </section>
-    </main>
+      </div>
+    </div>
   </div>
 
   <!-- Modal: Resolver / Rechazar / Anular (comentario obligatorio) -->
@@ -214,8 +510,9 @@
       <div id="modal-estado-info" class="modal-ticket-info"></div>
 
       <form id="form-modal-estado" class="form-stack" novalidate>
+        <div id="modal-estado-templates" class="template-chips"></div>
         <div class="field">
-          <label for="modal-nota-resolucion">Comentario / Motivo para el usuario (obligatorio)</label>
+          <label for="modal-nota-resolucion">Comentario / Motivo para el cliente (obligatorio)</label>
           <textarea
             id="modal-nota-resolucion"
             rows="4"
@@ -256,7 +553,6 @@
             step="any"
             min="0.01"
             placeholder="Ej. 6 o 12"
-            style="padding: 10px 12px; border: 1px solid var(--border-strong); border-radius: var(--radius-md); font-family: inherit;"
             required
           >
           <span id="modal-ext-preview" class="field-hint"></span>

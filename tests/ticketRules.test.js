@@ -11,6 +11,7 @@
 
 import {
   ESTADOS_TICKET,
+  ETAPAS_KANBAN,
   HORAS_LIMITE_MAXIMO,
   HORAS_VENCIMIENTO_INICIAL,
   MS_POR_HORA,
@@ -28,13 +29,16 @@ import {
   formatearDuracion,
   formatearHorasMinutos,
   generarCodigoUsuario,
+  generarCsvTickets,
   obtenerClaveDiaSantiago,
   obtenerClaveMesSantiago,
+  obtenerEtapaOperativaTicket,
+  obtenerEtiquetaEstadoTicket,
   obtenerRangoDiaSantiago,
   obtenerRangoMesSantiago,
   validarPassword,
   validarRegistroUsuario
-} from '../src/utils/ticketRules.js';
+} from '../src/modules/tickets/ticketRules.js';
 
 function assert(condicion, mensaje) {
   if (!condicion) {
@@ -298,6 +302,35 @@ export function ejecutarPruebasTicketRules() {
     assertIgual(metricas.distribucionPorArea[0].area, 'Finanzas', 'Empate ordenado alfabéticamente (Finanzas antes de TI)');
     assertIgual(formatearDuracion(90 * 60 * 1000), '1 h 30 min', 'formatearDuracion 90 min');
     assertIgual(formatearHorasMinutos(26 * MS_POR_HORA + 15 * 60 * 1000), '26 h 15 min', 'formatearHorasMinutos >24h');
+  });
+
+  prueba('obtenerEtapaOperativaTicket y generarCsvTickets funcionan con compatibilidad retroactiva', () => {
+    assertIgual(obtenerEtapaOperativaTicket({ estado: ESTADOS_TICKET.PENDIENTE }), ETAPAS_KANBAN.ABIERTO, 'Ticket pendiente antiguo mapea a abierto');
+    assertIgual(obtenerEtapaOperativaTicket({ estado: ESTADOS_TICKET.PENDIENTE, etapa_operativa: ETAPAS_KANBAN.EN_PROCESO }), ETAPAS_KANBAN.EN_PROCESO, 'Respeta etapa en_proceso');
+    assertIgual(obtenerEtapaOperativaTicket({ estado: ESTADOS_TICKET.RESUELTO }), ETAPAS_KANBAN.RESUELTO, 'Resuelto mapea a resuelto');
+    assertIgual(obtenerEtiquetaEstadoTicket({ estado: ESTADOS_TICKET.PENDIENTE, etapa_operativa: ETAPAS_KANBAN.ESPERANDO_CLIENTE }), 'Esperando Cliente', 'Etiqueta Esperando Cliente');
+
+    const csv = generarCsvTickets([
+      {
+        ticket_id: 'TCK-1',
+        estado: 'pendiente',
+        etapa_operativa: 'en_proceso',
+        prioridad: 'alta',
+        titulo: 'Error; con "comillas"',
+        descripcion: 'Línea 1\nLínea 2',
+        user_id: 'USR-ABC123',
+        nombre_apellido: 'Camila Rojas',
+        area_trabajo: 'Finanzas',
+        creado_en: '2026-12-01T14:00:00Z',
+        vence_en: '2026-12-02T14:00:00Z',
+        limite_maximo_en: '2026-12-03T14:00:00Z',
+        extensiones_count: 1,
+        nota_resolucion: 'En revisión'
+      }
+    ]);
+    assert(csv.startsWith('\uFEFFID Ticket;'), 'Incluye UTF-8 BOM y encabezado con ;');
+    assert(csv.includes('"Error; con ""comillas"""'), 'Escapa delimitador y comillas correctamente');
+    assert(csv.includes('"Línea 1\nLínea 2"'), 'Encierra saltos de línea entre comillas');
   });
 
   const aprobadas = casos.filter((c) => c.ok).length;

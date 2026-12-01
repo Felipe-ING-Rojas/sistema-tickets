@@ -3,18 +3,18 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Sistema de Tickets · Portal de Usuario</title>
+  <title>NexaDesk · Portal de Clientes</title>
   <link rel="stylesheet" href="./src/styles/main.css">
 </head>
 <body>
-  <!-- Pantalla bloqueante de acceso / registro inicial -->
+  <!-- Pantalla de acceso / registro inicial -->
   <section id="pantalla-registro" class="registro-overlay oculto" aria-labelledby="titulo-registro">
     <div class="registro-card">
-      <span class="registro-badge">Acceso seguro · Sistema de Tickets</span>
-      <h1 id="titulo-registro">Portal de Usuario</h1>
+      <span class="registro-badge">Portal de Clientes · Mesa de Ayuda</span>
+      <h1 id="titulo-registro">Acceso a Soporte</h1>
       <p id="auth-subtitulo">
         Registra tus datos y crea tu contraseña personal para generar tu código único (<code>USR-XXXXXX</code>),
-        o inicia sesión si ya tienes cuenta.
+        o inicia sesión para dar seguimiento a tus tickets.
       </p>
 
       <div class="auth-tabs" role="tablist" aria-label="Modo de acceso">
@@ -114,7 +114,7 @@
             required
           >
           <span class="field-hint">
-            ¿Olvidaste tu contraseña? Indica tu Nombre y Área de trabajo al Administrador para que la restablezca.
+            ¿Olvidaste tu contraseña? Indica tu Nombre y Área de trabajo al equipo de Soporte para restablecerla.
           </span>
         </div>
 
@@ -127,13 +127,16 @@
     </div>
   </section>
 
-  <!-- Portal principal de usuario (visible solo tras iniciar sesión) -->
+  <!-- Portal principal de clientes -->
   <div id="portal-usuario" class="portal-shell oculto">
     <header class="topbar">
       <div class="topbar-inner">
         <div class="brand-block">
-          <h1 class="brand-title">Portal de Soporte · Vista de Usuario</h1>
-          <span class="brand-subtitle">Seguimiento en tiempo real · Zona horaria America/Santiago</span>
+          <span class="brand-mark" aria-hidden="true">ND</span>
+          <div>
+            <h1 class="brand-title">NexaDesk · Portal de Clientes</h1>
+            <span class="brand-subtitle">Seguimiento en tiempo real · Zona horaria America/Santiago</span>
+          </div>
         </div>
 
         <div class="topbar-meta">
@@ -161,7 +164,7 @@
     </header>
 
     <div id="banner-config" class="banner-config oculto" role="status">
-      <strong>Nota de configuración:</strong>
+      <strong>Modo local temporal:</strong>
       <span id="banner-config-texto"></span>
     </div>
 
@@ -170,7 +173,7 @@
       <section class="panel" aria-labelledby="titulo-nuevo-ticket">
         <div class="panel-header">
           <div>
-            <h2 id="titulo-nuevo-ticket" class="panel-title">Nuevo Ticket</h2>
+            <h2 id="titulo-nuevo-ticket" class="panel-title">Nueva Solicitud</h2>
             <p class="panel-subtitle">Se asociará automáticamente a tu código y área registrados.</p>
           </div>
         </div>
@@ -208,7 +211,7 @@
               </label>
               <label class="priority-option">
                 <input type="radio" name="prioridad" value="normal" checked>
-                <span>Normal</span>
+                <span>Media</span>
               </label>
               <label class="priority-option">
                 <input type="radio" name="prioridad" value="alta">
@@ -222,7 +225,7 @@
           </div>
 
           <p class="sla-note">
-            Todo ticket nace en estado <strong>Pendiente</strong> con plazo de atención de 24 h
+            Todo ticket inicia como <strong>Abierto</strong> con plazo SLA objetivo de 24 h
             (extensible por soporte hasta un máximo de 48 h).
           </p>
 
@@ -238,7 +241,7 @@
       <section class="panel" aria-labelledby="titulo-historial">
         <div class="panel-header">
           <div>
-            <h2 id="titulo-historial" class="panel-title">Mi Historial de Tickets</h2>
+            <h2 id="titulo-historial" class="panel-title">Mis Tickets</h2>
             <p id="historial-resumen" class="panel-subtitle">Cargando historial...</p>
           </div>
         </div>

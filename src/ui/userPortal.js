@@ -1,26 +1,26 @@
 /**
- * Controlador de la Vista de Usuario:
- * - Si no hay sesión activa: bloquea el acceso con pantalla de Registro (primer uso)
- *   o Inicio de Sesión (con contraseña personal).
- * - Si el equipo ya tiene perfil local recordado, pre-rellena el código `USR-XXXXXX`
- *   en el formulario de Inicio de Sesión.
- * - Al iniciar sesión: habilita creación de tickets y listener en tiempo real por `user_id`.
+ * Controlador del Portal de Clientes (index.html):
+ * - Si no hay sesión activa: muestra acceso/registro inicial con `USR-XXXXXX`.
+ * - Al iniciar sesión: habilita creación de tickets y seguimiento en tiempo real por `user_id`.
  */
 
-import { obtenerContextoDatos } from '../services/firebaseClient.js';
-import { crearTicket, escucharTicketsUsuario } from '../services/ticketService.js';
+import { obtenerContextoDatos } from '../core/firebaseClient.js';
 import {
   cerrarSesionUsuario,
   iniciarSesionUsuario,
   obtenerPerfilLocal,
   obtenerSesionActivaUsuario,
   registrarUsuarioInicial
-} from '../services/userService.js';
+} from '../core/userService.js';
 import {
   ESTADOS_TICKET,
   ZONA_HORARIA_OBJETIVO,
-  normalizarFechaOpcional
-} from '../utils/ticketRules.js';
+  evaluarEstadoPlazoTicket,
+  normalizarFechaOpcional,
+  obtenerEtapaOperativaTicket,
+  obtenerEtiquetaEstadoTicket
+} from '../modules/tickets/ticketRules.js';
+import { crearTicket, escucharTicketsUsuario } from '../modules/tickets/ticketService.js';
 
 const FORMATEADOR_FECHA_CL = new Intl.DateTimeFormat('es-CL', {
   timeZone: ZONA_HORARIA_OBJETIVO,
@@ -32,16 +32,9 @@ const FORMATEADOR_FECHA_CL = new Intl.DateTimeFormat('es-CL', {
   hourCycle: 'h23'
 });
 
-const ETIQUETAS_ESTADO = Object.freeze({
-  [ESTADOS_TICKET.PENDIENTE]: 'Pendiente',
-  [ESTADOS_TICKET.RESUELTO]: 'Resuelto',
-  [ESTADOS_TICKET.RECHAZADO]: 'Rechazado',
-  [ESTADOS_TICKET.NULO]: 'Nulo'
-});
-
 const ETIQUETAS_PRIORIDAD = Object.freeze({
   baja: 'Baja',
-  normal: 'Normal',
+  normal: 'Media',
   alta: 'Alta',
   urgente: 'Urgente'
 });
@@ -153,24 +146,24 @@ function actualizarIndicadorConexion() {
 
   if (estadoUI.modoDatos === 'local') {
     dom.pillConexion.classList.add('local');
-    dom.textoConexion.textContent = 'Modo local temporal';
+    dom.textoConexion.textContent = 'Modo Local';
     return;
   }
 
   if (!enLinea) {
     dom.pillConexion.classList.add('offline');
-    dom.textoConexion.textContent = 'Sin conexión · Cola offline activa';
+    dom.textoConexion.textContent = 'Sin conexión · Cola offline';
     return;
   }
 
   if (estadoUI.metadata.hasPendingWrites) {
     dom.pillConexion.classList.add('offline');
-    dom.textoConexion.textContent = 'Sincronizando cambios...';
+    dom.textoConexion.textContent = 'Sincronizando...';
     return;
   }
 
   dom.pillConexion.classList.add('online');
-  dom.textoConexion.textContent = 'Conectado en tiempo real';
+  dom.textoConexion.textContent = 'Cloud Firestore';
 }
 
 function renderizarPerfilEnCabecera(perfil) {
@@ -196,7 +189,7 @@ function renderizarFiltros() {
 
   const opciones = [
     { id: 'todos', label: 'Todos' },
-    { id: ESTADOS_TICKET.PENDIENTE, label: 'Pendientes' },
+    { id: ESTADOS_TICKET.PENDIENTE, label: 'Activos' },
     { id: ESTADOS_TICKET.RESUELTO, label: 'Resueltos' },
     { id: ESTADOS_TICKET.RECHAZADO, label: 'Rechazados' },
     { id: ESTADOS_TICKET.NULO, label: 'Nulos' }
@@ -235,21 +228,34 @@ function renderizarHistorial() {
     return;
   }
 
+  const ahora = new Date();
+
   dom.listaTickets.innerHTML = filtrados
     .map((ticket) => {
-      const estado = ETIQUETAS_ESTADO[ticket.estado] ? ticket.estado : ESTADOS_TICKET.PENDIENTE;
-      const etiquetaEstado = ETIQUETAS_ESTADO[estado];
+      const estadoBase = ticket.estado || ESTADOS_TICKET.PENDIENTE;
+      const etapa = obtenerEtapaOperativaTicket(ticket);
+      const etiquetaEstado = obtenerEtiquetaEstadoTicket(ticket);
       const prioridad = ETIQUETAS_PRIORIDAD[ticket.prioridad] ? ticket.prioridad : 'normal';
       const etiquetaPrioridad = ETIQUETAS_PRIORIDAD[prioridad];
       const enCola = Boolean(ticket?._meta?.hasPendingWrites);
 
+      let badgeSla = '';
+      if (estadoBase === ESTADOS_TICKET.PENDIENTE) {
+        const evalPlazo = evaluarEstadoPlazoTicket(ticket, ahora);
+        if (evalPlazo.estaVencido24h) {
+          badgeSla = '<span class="badge badge-sla-vencido">SLA vencido (&gt; 24 h)</span>';
+        } else if (evalPlazo.horasRestantesParaVencer <= 4) {
+          badgeSla = '<span class="badge badge-sla-proximo">Próximo a vencer</span>';
+        }
+      }
+
       const nota = typeof ticket.nota_resolucion === 'string' ? ticket.nota_resolucion.trim() : '';
-      const tieneGestion = estado !== ESTADOS_TICKET.PENDIENTE || nota.length > 0;
+      const tieneGestion = estadoBase !== ESTADOS_TICKET.PENDIENTE || nota.length > 0;
 
       const bloqueResolucion = tieneGestion
-        ? `<div class="ticket-resolucion estado-${escaparHtml(estado)}">
+        ? `<div class="ticket-resolucion estado-${escaparHtml(estadoBase)}">
             <div class="resolucion-label">
-              <span>${estado === ESTADOS_TICKET.PENDIENTE ? 'Nota de soporte' : `Resolución de soporte (${escaparHtml(etiquetaEstado)})`}</span>
+              <span>${estadoBase === ESTADOS_TICKET.PENDIENTE ? 'Actualización de soporte' : `Resolución (${escaparHtml(etiquetaEstado)})`}</span>
               ${ticket.resuelto_en ? `<span class="resolucion-fecha">${escaparHtml(formatearFechaSantiago(ticket.resuelto_en))}</span>` : ''}
             </div>
             <p class="resolucion-texto">${escaparHtml(nota || 'Gestionado por soporte sin observación adicional.')}</p>
@@ -265,14 +271,15 @@ function renderizarHistorial() {
             </div>
             <div class="ticket-badges">
               ${enCola ? '<span class="badge badge-sync-pending">En cola offline</span>' : ''}
-              <span class="badge badge-prioridad-${escaparHtml(prioridad)}">Prioridad: ${escaparHtml(etiquetaPrioridad)}</span>
-              <span class="badge badge-estado-${escaparHtml(estado)}">${escaparHtml(etiquetaEstado)}</span>
+              ${badgeSla}
+              <span class="badge badge-prioridad-${escaparHtml(prioridad)}">${escaparHtml(etiquetaPrioridad)}</span>
+              <span class="badge badge-etapa-${escaparHtml(etapa)}">${escaparHtml(etiquetaEstado)}</span>
             </div>
           </div>
           <p class="ticket-desc">${escaparHtml(ticket.descripcion)}</p>
           <div class="ticket-meta">
             <span><strong>Creado:</strong> ${escaparHtml(formatearFechaSantiago(ticket.creado_en))}</span>
-            ${estado === ESTADOS_TICKET.PENDIENTE ? `<span><strong>Vence:</strong> ${escaparHtml(formatearFechaSantiago(ticket.vence_en))}</span>` : ''}
+            ${estadoBase === ESTADOS_TICKET.PENDIENTE ? `<span><strong>Vence:</strong> ${escaparHtml(formatearFechaSantiago(ticket.vence_en))}</span>` : ''}
             <span><strong>Área:</strong> ${escaparHtml(ticket.area_trabajo || estadoUI.perfil.area_trabajo)}</span>
           </div>
           ${bloqueResolucion}
@@ -443,7 +450,7 @@ async function manejarSubmitTicket(event) {
       mostrarFeedback(
         dom.feedbackTicket,
         'success',
-        `Ticket ${resultado.ticket.ticket_id} creado en estado Pendiente.`
+        `Ticket ${resultado.ticket.ticket_id} creado en estado Abierto.`
       );
     }
   } catch (error) {
