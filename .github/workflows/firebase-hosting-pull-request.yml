@@ -14,6 +14,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: echo "Sin build"
+      - name: Generar firebase-config.js
+        run: printf '%s' "${{ secrets.FIREBASE_CONFIG_JS }}" > firebase-config.js
       - uses: FirebaseExtended/action-hosting-deploy@v0
         with:
           repoToken: ${{ secrets.GITHUB_TOKEN }}
