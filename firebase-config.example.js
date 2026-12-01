@@ -37,7 +37,8 @@ export const firebaseConfig = {
 export const COLECCIONES = Object.freeze({
   USUARIOS: 'usuarios',
   TICKETS: 'tickets',
-  CONFIGURACION: 'configuracion'
+  CONFIGURACION: 'configuracion',
+  EQUIPOS: 'equipos'
 });
 
 /**

@@ -124,7 +124,7 @@
               <span class="nav-label">Operaciones (ERP)</span>
             </span>
             <span class="nav-badges">
-              <span class="nav-phase-tag">Fase 3</span>
+              <span id="badge-nav-equipos" class="nav-count">0</span>
             </span>
           </button>
 
@@ -340,34 +340,74 @@
           </div>
         </section>
 
-        <!-- Vista 4: Operaciones e Inventario (ERP) - Fase 3 Preview -->
+        <!-- Vista 4: Operaciones e Inventario (ERP) -->
         <section id="vista-erp" class="panel-vista oculto" aria-label="Operaciones e Inventario ERP">
-          <div class="phase-banner">
-            <div>
-              <span class="phase-banner-badge">Módulo ERP · Próximamente en Fase 3</span>
-              <h3>Operaciones, Inventario y Activos</h3>
-              <p>
-                Espacio reservado para la integración operativa con control de stock, activos asignados por usuario/área y órdenes de trabajo.
-              </p>
+          <div id="erp-metrics-grid" class="erp-kpis-grid"></div>
+
+          <div class="tickets-toolbar-card" style="margin-top: 14px;">
+            <div class="tickets-toolbar-top">
+              <div style="flex: 1 1 260px; min-width: 220px;">
+                <input
+                  id="erp-buscar"
+                  class="search-input"
+                  type="search"
+                  placeholder="Buscar por EQ-XXXX, marca, modelo, N° serie o USR-XXXXXX..."
+                  aria-label="Buscar en inventario de equipos"
+                >
+              </div>
+              <div class="tickets-toolbar-filters">
+                <button id="btn-erp-nuevo-equipo" type="button" class="btn-primary">
+                  + Registrar Equipo
+                </button>
+                <button id="btn-erp-export-csv" type="button" class="btn-secondary">
+                  Exportar Inventario CSV
+                </button>
+              </div>
+            </div>
+
+            <div class="tickets-toolbar-filters">
+              <select id="erp-filtro-estado" class="filter-select" aria-label="Filtrar inventario por estado">
+                <option value="todos">Estado: Todos</option>
+                <option value="Disponible">Disponible</option>
+                <option value="Asignado">Asignado</option>
+                <option value="En Reparación">En Reparación</option>
+                <option value="De Baja">De Baja</option>
+              </select>
+
+              <select id="erp-filtro-categoria" class="filter-select" aria-label="Filtrar inventario por categoría">
+                <option value="todas">Categoría: Todas</option>
+                <option value="Notebook">Notebook</option>
+                <option value="PC Escritorio">PC Escritorio</option>
+                <option value="Monitor">Monitor</option>
+                <option value="Impresora / Plotter">Impresora / Plotter</option>
+                <option value="Redes / Antena">Redes / Antena</option>
+                <option value="Smartphone / Tablet">Smartphone / Tablet</option>
+                <option value="Periférico / Otro">Periférico / Otro</option>
+              </select>
+
+              <span id="erp-resultados-count" class="field-hint" style="margin-left: auto;">0 equipo(s)</span>
             </div>
           </div>
 
-          <div class="erp-grid" style="margin-top: 16px;">
-            <article class="erp-card">
-              <span class="badge badge-etapa-abierto" style="align-self: flex-start;">Fase 3 · Inventario</span>
-              <h4>Catálogo de Productos y Stock</h4>
-              <p>Control de existencias mínimas, bodegas por sucursal, alertas de reposición y trazabilidad de entregas asociadas a tickets.</p>
-            </article>
-            <article class="erp-card">
-              <span class="badge badge-etapa-en_proceso" style="align-self: flex-start;">Fase 3 · Activos TI</span>
-              <h4>Asignación de Activos</h4>
-              <p>Vinculación directa de equipos, licencias y hardware a cada código <code>USR-XXXXXX</code> y área de trabajo.</p>
-            </article>
-            <article class="erp-card">
-              <span class="badge badge-etapa-esperando_cliente" style="align-self: flex-start;">Fase 3 · Finanzas</span>
-              <h4>Órdenes y Centros de Costo</h4>
-              <p>Imputación de horas técnicas, repuestos y compras a centros de costo por departamento en tiempo real.</p>
-            </article>
+          <div id="erp-feedback" class="feedback oculto" style="margin-top: 12px;" role="status"></div>
+
+          <div class="tickets-table-card" style="margin-top: 14px;">
+            <div class="table-scroll">
+              <table class="saas-table">
+                <thead>
+                  <tr>
+                    <th>Código</th>
+                    <th>Equipo</th>
+                    <th>N° de Serie</th>
+                    <th>Estado</th>
+                    <th>Asignado a</th>
+                    <th>Tickets</th>
+                    <th>Acciones</th>
+                  </tr>
+                </thead>
+                <tbody id="erp-tabla-body"></tbody>
+              </table>
+            </div>
           </div>
         </section>
 
@@ -449,6 +489,11 @@
         <div class="drawer-section">
           <h4>Datos y SLA</h4>
           <div id="drawer-ticket-meta" class="drawer-meta-grid"></div>
+        </div>
+
+        <div class="drawer-section">
+          <h4>Equipo Asociado</h4>
+          <div id="drawer-ticket-equipo-info" class="drawer-equipo-box"></div>
         </div>
 
         <div class="drawer-section">
@@ -674,6 +719,167 @@
         <div class="modal-actions">
           <button id="btn-cancelar-modal-clave-admin" type="button" class="btn-secondary">Cancelar</button>
           <button id="btn-confirmar-modal-clave-admin" type="submit" class="btn-primary">Actualizar Clave Admin</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Drawer Lateral: Hoja de Vida del Equipo -->
+  <div id="drawer-equipo-detalle" class="drawer-backdrop oculto" role="dialog" aria-modal="true" aria-labelledby="drawer-equipo-titulo">
+    <div class="drawer-panel">
+      <div class="drawer-header">
+        <div>
+          <span id="drawer-equipo-codigo" class="equipment-code-pill">EQ-0001</span>
+          <h3 id="drawer-equipo-titulo" style="margin: 6px 0 6px; font-size: 1.08rem;">Hoja de Vida del Equipo</h3>
+          <div id="drawer-equipo-badges" class="ticket-badges"></div>
+        </div>
+        <button id="btn-cerrar-drawer-equipo" type="button" class="btn-close" aria-label="Cerrar hoja de vida">×</button>
+      </div>
+
+      <div class="drawer-body">
+        <div class="drawer-section">
+          <h4>Especificaciones y Asignación Actual</h4>
+          <div id="drawer-equipo-meta" class="drawer-meta-grid"></div>
+          <p id="drawer-equipo-notas" class="ticket-desc" style="margin: 10px 0 0;"></p>
+        </div>
+
+        <div class="drawer-section">
+          <h4>Acciones rápidas</h4>
+          <div id="drawer-equipo-acciones" class="ticket-actions" style="margin-top: 0; padding-top: 0; border-top: none;"></div>
+        </div>
+
+        <div class="drawer-section">
+          <h4>Historial y Trazabilidad Completa</h4>
+          <div id="drawer-equipo-timeline" class="timeline-list"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal: Alta / Edición de Equipo -->
+  <div id="modal-equipo-form" class="modal-backdrop oculto" role="dialog" aria-modal="true" aria-labelledby="modal-equipo-form-titulo">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-equipo-form-titulo">Registrar Equipo</h3>
+        <button id="btn-cerrar-modal-equipo" type="button" class="btn-close" aria-label="Cerrar">×</button>
+      </div>
+
+      <form id="form-modal-equipo" class="form-stack" novalidate>
+        <div class="drawer-meta-grid">
+          <div class="field">
+            <label for="equipo-categoria">Categoría</label>
+            <select id="equipo-categoria" required>
+              <option value="Notebook">Notebook</option>
+              <option value="PC Escritorio">PC Escritorio</option>
+              <option value="Monitor">Monitor</option>
+              <option value="Impresora / Plotter">Impresora / Plotter</option>
+              <option value="Redes / Antena">Redes / Antena</option>
+              <option value="Smartphone / Tablet">Smartphone / Tablet</option>
+              <option value="Periférico / Otro">Periférico / Otro</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="equipo-estado">Estado</label>
+            <select id="equipo-estado" required>
+              <option value="Disponible">Disponible</option>
+              <option value="En Reparación">En Reparación</option>
+              <option value="De Baja">De Baja</option>
+              <option value="Asignado">Asignado</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="drawer-meta-grid">
+          <div class="field">
+            <label for="equipo-marca">Marca</label>
+            <input id="equipo-marca" type="text" maxlength="120" placeholder="Ej. HP, Lenovo, Dell" required>
+          </div>
+          <div class="field">
+            <label for="equipo-modelo">Modelo</label>
+            <input id="equipo-modelo" type="text" maxlength="120" placeholder="Ej. Victus 15, ThinkPad T14" required>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="equipo-serie">N° de Serie (S/N)</label>
+          <input id="equipo-serie" type="text" maxlength="120" placeholder="Ej. 5CD2348XYZ">
+        </div>
+
+        <div id="equipo-asignacion-inicial-wrap" class="field">
+          <label for="equipo-usuario-inicial">Asignar inmediatamente a usuario (opcional)</label>
+          <select id="equipo-usuario-inicial">
+            <option value="">— Dejar en Bodega —</option>
+          </select>
+          <input id="equipo-obs-inicial" type="text" maxlength="240" placeholder="Observación de entrega (opcional, ej. Incluye cargador)">
+        </div>
+
+        <div class="field">
+          <label for="equipo-notas">Especificaciones técnicas / Notas físicas</label>
+          <textarea id="equipo-notas" rows="3" maxlength="2000" placeholder="Ej. 16 GB RAM, 512 GB SSD, estado estético óptimo..."></textarea>
+        </div>
+
+        <div id="modal-equipo-feedback" class="feedback oculto" role="alert"></div>
+        <div class="modal-actions">
+          <button id="btn-cancelar-modal-equipo" type="button" class="btn-secondary">Cancelar</button>
+          <button id="btn-confirmar-modal-equipo" type="submit" class="btn-primary">Guardar Equipo</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Asignar / Reasignar Equipo a USR-XXXXXX -->
+  <div id="modal-equipo-asignar" class="modal-backdrop oculto" role="dialog" aria-modal="true" aria-labelledby="modal-asignar-titulo">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-asignar-titulo">Asignar Equipo a Usuario</h3>
+        <button id="btn-cerrar-modal-asignar" type="button" class="btn-close" aria-label="Cerrar">×</button>
+      </div>
+      <div id="modal-asignar-info" class="modal-ticket-info"></div>
+
+      <form id="form-modal-asignar" class="form-stack" novalidate>
+        <div class="field">
+          <label for="asignar-usuario-select">Usuario destinatario (USR-XXXXXX)</label>
+          <select id="asignar-usuario-select" required></select>
+        </div>
+        <div class="field">
+          <label for="asignar-observacion">Observación de entrega (opcional)</label>
+          <input id="asignar-observacion" type="text" maxlength="300" placeholder="Ej. Entrega con cargador y bolso">
+        </div>
+        <div id="modal-asignar-feedback" class="feedback oculto" role="alert"></div>
+        <div class="modal-actions">
+          <button id="btn-cancelar-modal-asignar" type="button" class="btn-secondary">Cancelar</button>
+          <button id="btn-confirmar-modal-asignar" type="submit" class="btn-primary">Confirmar Asignación</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Devolver Equipo a Bodega -->
+  <div id="modal-equipo-devolver" class="modal-backdrop oculto" role="dialog" aria-modal="true" aria-labelledby="modal-devolver-titulo">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-devolver-titulo">Devolver Equipo a Bodega</h3>
+        <button id="btn-cerrar-modal-devolver" type="button" class="btn-close" aria-label="Cerrar">×</button>
+      </div>
+      <div id="modal-devolver-info" class="modal-ticket-info"></div>
+
+      <form id="form-modal-devolver" class="form-stack" novalidate>
+        <div class="field">
+          <label for="devolver-estado-select">Estado tras devolución</label>
+          <select id="devolver-estado-select" required>
+            <option value="Disponible">Disponible (en Bodega)</option>
+            <option value="En Reparación">En Reparación</option>
+            <option value="De Baja">De Baja</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="devolver-observacion">Observación de recepción (opcional)</label>
+          <input id="devolver-observacion" type="text" maxlength="300" placeholder="Ej. Devuelto sin daños, con cargador original">
+        </div>
+        <div id="modal-devolver-feedback" class="feedback oculto" role="alert"></div>
+        <div class="modal-actions">
+          <button id="btn-cancelar-modal-devolver" type="button" class="btn-secondary">Cancelar</button>
+          <button id="btn-confirmar-modal-devolver" type="submit" class="btn-primary">Confirmar Devolución</button>
         </div>
       </form>
     </div>

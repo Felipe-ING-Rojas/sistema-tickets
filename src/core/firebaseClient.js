@@ -3,14 +3,20 @@
  * con detección segura de configuración y fallback explícito a almacenamiento local.
  */
 
-import { COLECCIONES, soporteConfig as soporteConfigEjemplo } from '../../firebase-config.example.js';
+import { COLECCIONES as COLECCIONES_BASE, soporteConfig as soporteConfigEjemplo } from '../../firebase-config.example.js';
 
 const FIREBASE_VERSION = '11.0.2';
 const FIRESTORE_CDN_URL = `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-firestore.js`;
 const AUTH_CDN_URL = `https://www.gstatic.com/firebasejs/${FIREBASE_VERSION}/firebase-auth.js`;
 const CANAL_LOCAL = 'sistema_tickets_sync_v1';
 
-export { COLECCIONES };
+export const COLECCIONES = Object.freeze({
+  USUARIOS: 'usuarios',
+  TICKETS: 'tickets',
+  CONFIGURACION: 'configuracion',
+  EQUIPOS: 'equipos',
+  ...COLECCIONES_BASE
+});
 
 let contextoPromesa = null;
 let canalBroadcast = null;

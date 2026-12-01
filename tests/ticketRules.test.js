@@ -10,6 +10,17 @@
  */
 
 import {
+  ESTADOS_EQUIPO,
+  aplicarAsignacionEquipo,
+  aplicarCambioEstadoEquipo,
+  aplicarDevolucionEquipo,
+  calcularMetricasInventario,
+  construirDocumentoEquipo,
+  construirEventoTicketEnEquipo,
+  generarCodigoEquipo,
+  generarCsvInventario
+} from '../src/modules/inventory/inventoryRules.js';
+import {
   ESTADOS_TICKET,
   ETAPAS_KANBAN,
   HORAS_LIMITE_MAXIMO,
@@ -331,6 +342,100 @@ export function ejecutarPruebasTicketRules() {
     assert(csv.startsWith('\uFEFFID Ticket;'), 'Incluye UTF-8 BOM y encabezado con ;');
     assert(csv.includes('"Error; con ""comillas"""'), 'Escapa delimitador y comillas correctamente');
     assert(csv.includes('"Línea 1\nLínea 2"'), 'Encierra saltos de línea entre comillas');
+  });
+
+  prueba('Inventario: alta, generación correlativa, asignación, devolución y trazabilidad en historial', () => {
+    assertIgual(generarCodigoEquipo([]), 'EQ-0001', 'Primer equipo debe ser EQ-0001');
+    assertIgual(generarCodigoEquipo([{ codigo: 'EQ-0001' }, { codigo: 'EQ-0004' }]), 'EQ-0005', 'Correlativo siguiente EQ-0005');
+
+    const ahora = new Date('2026-12-01T15:00:00Z');
+    const equipo = construirDocumentoEquipo(
+      {
+        codigo: 'EQ-0001',
+        categoria: 'Notebook',
+        marca: 'HP',
+        modelo: 'Victus 15',
+        numeroSerie: '5CD1234',
+        estado: ESTADOS_EQUIPO.DISPONIBLE,
+        notas: '16GB RAM'
+      },
+      ahora,
+      (d) => d.toISOString()
+    );
+    assertIgual(equipo.estado, ESTADOS_EQUIPO.DISPONIBLE, 'Equipo nace Disponible');
+    assertIgual(equipo.historial.length, 1, 'Alta registrada en historial');
+    assertIgual(equipo.historial[0].tipo, 'alta', 'Primer evento tipo alta');
+
+    const asignacion = aplicarAsignacionEquipo(
+      equipo,
+      {
+        usuario: { user_id: 'USR-AB12CD', nombre_apellido: 'Camila Rojas', area_trabajo: 'TI' },
+        observacion: 'Entrega con cargador'
+      },
+      new Date('2026-12-01T16:00:00Z'),
+      (d) => d.toISOString()
+    );
+    const equipoAsignado = { ...equipo, ...asignacion };
+    assertIgual(equipoAsignado.estado, ESTADOS_EQUIPO.ASIGNADO, 'Estado cambia a Asignado');
+    assertIgual(equipoAsignado.asignadoA.codigoUsuario, 'USR-AB12CD', 'Asignado a USR-AB12CD');
+    assertIgual(equipoAsignado.historial.length, 2, 'Historial registra asignación');
+    assertIgual(equipoAsignado.historial[1].tipo, 'asignacion', 'Evento tipo asignacion');
+
+    const evTicket = construirEventoTicketEnEquipo(
+      {
+        ticketId: 'TCK-99',
+        tipo: 'intervencion',
+        detalle: '[Resuelto] Cambio de pasta térmica',
+        usuarioCodigo: 'USR-AB12CD',
+        usuarioNombre: 'Soporte'
+      },
+      new Date('2026-12-01T17:00:00Z')
+    );
+    equipoAsignado.historial.push(evTicket);
+    assertIgual(equipoAsignado.historial[2].ticketId, 'TCK-99', 'Ticket registrado en hoja de vida');
+
+    const devolucion = aplicarDevolucionEquipo(
+      equipoAsignado,
+      { observacion: 'Devuelto sin daños', nuevoEstado: ESTADOS_EQUIPO.DISPONIBLE },
+      new Date('2026-12-01T18:00:00Z'),
+      (d) => d.toISOString()
+    );
+    const equipoDevuelto = { ...equipoAsignado, ...devolucion };
+    assertIgual(equipoDevuelto.estado, ESTADOS_EQUIPO.DISPONIBLE, 'Devuelto vuelve a Disponible');
+    assertIgual(equipoDevuelto.asignadoA, null, 'asignadoA queda null al devolver');
+    assertIgual(equipoDevuelto.historial.length, 4, 'Historial acumula 4 eventos');
+
+    let falloBaja = false;
+    try {
+      const baja = aplicarCambioEstadoEquipo(
+        equipoDevuelto,
+        { nuevoEstado: ESTADOS_EQUIPO.DE_BAJA, observacion: 'Obsoleto' },
+        new Date('2026-12-01T19:00:00Z'),
+        (d) => d.toISOString()
+      );
+      aplicarAsignacionEquipo(
+        { ...equipoDevuelto, ...baja },
+        { usuario: { user_id: 'USR-AB12CD', nombre_apellido: 'Camila Rojas', area_trabajo: 'TI' } }
+      );
+    } catch {
+      falloBaja = true;
+    }
+    assert(falloBaja, 'No permite asignar un equipo De Baja');
+
+    const kpis = calcularMetricasInventario([
+      equipoDevuelto,
+      { ...equipoAsignado, codigo: 'EQ-0002' },
+      { codigo: 'EQ-0003', estado: ESTADOS_EQUIPO.EN_REPARACION },
+      { codigo: 'EQ-0004', estado: ESTADOS_EQUIPO.DE_BAJA }
+    ]);
+    assertIgual(kpis.total, 4, 'Total inventario 4');
+    assertIgual(kpis.disponibles, 1, 'Disponibles 1');
+    assertIgual(kpis.asignados, 1, 'Asignados 1');
+    assertIgual(kpis.enReparacionOBaja, 2, 'En Reparación / Baja 2');
+
+    const csvInv = generarCsvInventario([equipoDevuelto], { 'EQ-0001': 1 });
+    assert(csvInv.startsWith('\uFEFFCódigo;Categoría;'), 'CSV inventario incluye BOM y encabezado');
+    assert(csvInv.includes('EQ-0001;Notebook;HP;Victus 15'), 'CSV inventario incluye datos del equipo');
   });
 
   const aprobadas = casos.filter((c) => c.ok).length;

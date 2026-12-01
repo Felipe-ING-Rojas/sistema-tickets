@@ -203,6 +203,15 @@
           </div>
 
           <div class="field">
+            <label for="ticket-equipo">Equipo involucrado</label>
+            <select id="ticket-equipo" name="equipo_id">
+              <option value="__no_aplica__">No aplica / Consulta general</option>
+              <option value="__otro__">Equipo no asignado / Otro</option>
+            </select>
+            <span id="ticket-equipo-hint" class="field-hint">Selecciona el activo relacionado si tu solicitud trata sobre un equipo.</span>
+          </div>
+
+          <div class="field">
             <span class="field-label">Prioridad</span>
             <div class="priority-group" role="radiogroup" aria-label="Prioridad del ticket">
               <label class="priority-option">
@@ -237,18 +246,31 @@
         </form>
       </section>
 
-      <!-- Historial de tickets en tiempo real -->
-      <section class="panel" aria-labelledby="titulo-historial">
-        <div class="panel-header">
-          <div>
-            <h2 id="titulo-historial" class="panel-title">Mis Tickets</h2>
-            <p id="historial-resumen" class="panel-subtitle">Cargando historial...</p>
+      <!-- Columna derecha: Mis Equipos Asignados + Historial de tickets -->
+      <div class="portal-right-stack">
+        <section class="panel" aria-labelledby="titulo-mis-equipos">
+          <div class="panel-header" style="margin-bottom: 12px;">
+            <div>
+              <h2 id="titulo-mis-equipos" class="panel-title">Mis Equipos Asignados</h2>
+              <p id="equipos-usuario-resumen" class="panel-subtitle">Cargando activos asignados...</p>
+            </div>
           </div>
-        </div>
+          <div id="lista-equipos-usuario" class="user-equipment-grid"></div>
+        </section>
 
-        <div id="historial-filtros" class="filter-tabs" aria-label="Filtrar historial por estado"></div>
-        <div id="historial-lista" class="ticket-list" aria-live="polite"></div>
-      </section>
+        <!-- Historial de tickets en tiempo real -->
+        <section class="panel" aria-labelledby="titulo-historial">
+          <div class="panel-header">
+            <div>
+              <h2 id="titulo-historial" class="panel-title">Mis Tickets</h2>
+              <p id="historial-resumen" class="panel-subtitle">Cargando historial...</p>
+            </div>
+          </div>
+
+          <div id="historial-filtros" class="filter-tabs" aria-label="Filtrar historial por estado"></div>
+          <div id="historial-lista" class="ticket-list" aria-live="polite"></div>
+        </section>
+      </div>
     </main>
   </div>
 

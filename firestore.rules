@@ -1,5 +1,45 @@
 rules_version = '2';
 
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Collection: usuarios/{userId}
+//   - user_id: string (^USR-[A-Z0-9]{6}$, == userId, immutable)
+//   - nombre_apellido: string (1..120)
+//   - area_trabajo: string (1..120)
+//   - password_hash: string (optional, 1..128)
+//   - password_salt: string (optional, 1..128)
+//   - creado_en: timestamp (immutable)
+//   - actualizado_en: timestamp
+//
+// Collection: configuracion/{docId} ('admin')
+//   - password_hash: string (1..128)
+//   - password_salt: string (1..128)
+//   - actualizado_en: timestamp
+//
+// Collection: tickets/{ticketId}
+//   - user_id: string (^USR-[A-Z0-9]{6}$, immutable)
+//   - nombre_apellido, area_trabajo, titulo, descripcion, prioridad, estado
+//   - creado_en (immutable), vence_en (<= creado_en + 48h), limite_maximo_en (immutable)
+//   - extensiones_count, actualizado_en, y campos opcionales (ej. equipoId, equipoCodigo, equipoResumen)
+//
+// Collection: equipos/{equipoId}
+//   - id: string (optional, 1..30, immutable if present)
+//   - codigo: string (1..30, ej. ^EQ-[0-9]{4,}$, immutable)
+//   - categoria: string (enum de categorías permitidas)
+//   - marca: string (1..120)
+//   - modelo: string (1..120)
+//   - numeroSerie: string (0..120)
+//   - estado: string ('Disponible' | 'Asignado' | 'En Reparación' | 'De Baja')
+//   - asignadoA: null | map { codigoUsuario (null | USR-XXXXXX), nombreUsuario (1..120), area (0..120), fechaAsignacion (timestamp | ISO string) }
+//   - notas: string (optional, 0..2000)
+//   - historial: list (<= 500 entradas)
+//   - creadoEn: timestamp (immutable)
+//   - actualizadoEn: timestamp
+//
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -17,6 +57,79 @@ service cloud.firestore {
 
     function esCodigoUsuarioValido(codigo) {
       return codigo is string && codigo.matches('^USR-[A-Z0-9]{6}$');
+    }
+
+    function esCategoriaEquipoValida(categoria) {
+      return categoria in [
+        'Notebook',
+        'PC Escritorio',
+        'Monitor',
+        'Impresora / Plotter',
+        'Redes / Antena',
+        'Smartphone / Tablet',
+        'Periférico / Otro'
+      ];
+    }
+
+    function esEstadoEquipoValido(estado) {
+      return estado in ['Disponible', 'Asignado', 'En Reparación', 'De Baja'];
+    }
+
+    function esAsignacionEquipoValida(asignadoA) {
+      return asignadoA == null || (
+        asignadoA is map
+        && asignadoA.keys().hasOnly(['codigoUsuario', 'nombreUsuario', 'area', 'fechaAsignacion'])
+        && (!('codigoUsuario' in asignadoA) || asignadoA.codigoUsuario == null || esCodigoUsuarioValido(asignadoA.codigoUsuario))
+        && 'nombreUsuario' in asignadoA && esTextoNoVacio(asignadoA.nombreUsuario, 120)
+        && (!('area' in asignadoA) || asignadoA.area == null || (asignadoA.area is string && asignadoA.area.size() <= 120))
+        && (
+          !('fechaAsignacion' in asignadoA)
+          || asignadoA.fechaAsignacion == null
+          || asignadoA.fechaAsignacion is timestamp
+          || (asignadoA.fechaAsignacion is string && asignadoA.fechaAsignacion.size() <= 40)
+        )
+      );
+    }
+
+    function esEquipoValido(data) {
+      return data.keys().hasAll([
+          'codigo',
+          'categoria',
+          'marca',
+          'modelo',
+          'numeroSerie',
+          'estado',
+          'asignadoA',
+          'historial',
+          'creadoEn',
+          'actualizadoEn'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'codigo',
+          'categoria',
+          'marca',
+          'modelo',
+          'numeroSerie',
+          'estado',
+          'asignadoA',
+          'notas',
+          'historial',
+          'creadoEn',
+          'actualizadoEn'
+        ])
+        && (!('id' in data) || esTextoNoVacio(data.id, 30))
+        && esTextoNoVacio(data.codigo, 30)
+        && esCategoriaEquipoValida(data.categoria)
+        && esTextoNoVacio(data.marca, 120)
+        && esTextoNoVacio(data.modelo, 120)
+        && data.numeroSerie is string && data.numeroSerie.size() <= 120
+        && esEstadoEquipoValido(data.estado)
+        && esAsignacionEquipoValida(data.asignadoA)
+        && (!('notas' in data) || (data.notas is string && data.notas.size() <= 2000))
+        && data.historial is list && data.historial.size() <= 500
+        && data.creadoEn is timestamp
+        && data.actualizadoEn is timestamp;
     }
 
     // Colección de perfiles locales registrados en primer uso
@@ -87,6 +200,24 @@ service cloud.firestore {
         && (
           resource.data.estado == 'pendiente'
           || request.resource.data.vence_en == resource.data.vence_en
+        );
+
+      allow delete: if false;
+    }
+
+    // Colección de inventario de activos (equipos) con trazabilidad histórica
+    match /equipos/{equipoId} {
+      allow read: if true;
+
+      allow create: if esEquipoValido(request.resource.data);
+
+      allow update: if esEquipoValido(request.resource.data)
+        // Campos inmutables del equipo original
+        && request.resource.data.codigo == resource.data.codigo
+        && request.resource.data.creadoEn == resource.data.creadoEn
+        && (
+          ('id' in resource.data && request.resource.data.id == resource.data.id)
+          || (!('id' in resource.data) && !('id' in request.resource.data))
         );
 
       allow delete: if false;

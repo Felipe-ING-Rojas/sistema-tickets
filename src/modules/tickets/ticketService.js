@@ -15,6 +15,7 @@ import {
   resolverEscrituraConSoporteOffline,
   suscribirCambioLocal
 } from '../../core/firebaseClient.js';
+import { registrarEventoTicketEnEquipo } from '../inventory/inventoryService.js';
 import {
   ESTADOS_CERRADOS,
   ESTADOS_TICKET,
@@ -140,7 +141,15 @@ function anexarEventoHistorial(ticket, evento) {
  * Crea un nuevo ticket en estado `pendiente` (`etapa_operativa: 'abierto'`),
  * `vence_en = +24h` y `limite_maximo_en = +48h`.
  */
-export async function crearTicket({ usuario, titulo, descripcion, prioridad = 'normal' }) {
+export async function crearTicket({
+  usuario,
+  titulo,
+  descripcion,
+  prioridad = 'normal',
+  equipoId = null,
+  equipoCodigo = null,
+  equipoResumen = null
+}) {
   const ahora = new Date();
   const contexto = await obtenerContextoDatos();
 
@@ -153,13 +162,29 @@ export async function crearTicket({ usuario, titulo, descripcion, prioridad = 'n
         usuario,
         titulo,
         descripcion,
-        prioridad
+        prioridad,
+        equipoId,
+        equipoCodigo,
+        equipoResumen
       },
       ahora,
       (d) => Timestamp.fromDate(d)
     );
 
     const estadoEscritura = await resolverEscrituraConSoporteOffline(setDoc(refTicket, payload));
+    if (equipoId) {
+      await registrarEventoTicketEnEquipo(
+        {
+          equipoId,
+          ticketId: payload.ticket_id,
+          tipo: 'ticket',
+          detalle: `Ticket ${payload.ticket_id} creado (${payload.prioridad}): ${payload.titulo}`,
+          usuarioCodigo: usuario?.user_id || null,
+          usuarioNombre: usuario?.nombre_apellido || null
+        },
+        ahora
+      );
+    }
     return {
       ticket: {
         ...payload,
@@ -180,7 +205,10 @@ export async function crearTicket({ usuario, titulo, descripcion, prioridad = 'n
       usuario,
       titulo,
       descripcion,
-      prioridad
+      prioridad,
+      equipoId,
+      equipoCodigo,
+      equipoResumen
     },
     ahora,
     (d) => d.toISOString()
@@ -189,6 +217,20 @@ export async function crearTicket({ usuario, titulo, descripcion, prioridad = 'n
   const actuales = leerTicketsLocales();
   actuales.unshift(payloadLocal);
   guardarTicketsLocales(actuales);
+
+  if (equipoId) {
+    await registrarEventoTicketEnEquipo(
+      {
+        equipoId,
+        ticketId: payloadLocal.ticket_id,
+        tipo: 'ticket',
+        detalle: `Ticket ${payloadLocal.ticket_id} creado (${payloadLocal.prioridad}): ${payloadLocal.titulo}`,
+        usuarioCodigo: usuario?.user_id || null,
+        usuarioNombre: usuario?.nombre_apellido || null
+      },
+      ahora
+    );
+  }
 
   return {
     ticket: {
@@ -357,7 +399,21 @@ export async function cambiarEstadoTicketSoporte({ ticket, nuevoEstado, notaReso
     cambios.vence_en = venceActual;
   }
 
-  return aplicarActualizacionTicket(ticket.ticket_id, cambios, serializarFechasISO);
+  const res = await aplicarActualizacionTicket(ticket.ticket_id, cambios, serializarFechasISO);
+  if (ticket.equipoId) {
+    await registrarEventoTicketEnEquipo(
+      {
+        equipoId: ticket.equipoId,
+        ticketId: ticket.ticket_id,
+        tipo: 'intervencion',
+        detalle: `[${etiquetaDestino}] Ticket ${ticket.ticket_id}: ${notaLimpia}`,
+        usuarioCodigo: ticket.user_id || null,
+        usuarioNombre: 'Soporte'
+      },
+      ahora
+    );
+  }
+  return res;
 }
 
 /**
@@ -415,7 +471,23 @@ export async function cambiarEtapaKanbanTicket({ ticket, nuevaEtapa, nota = '' }
     cambios.primera_respuesta_en = ahora;
   }
 
-  return aplicarActualizacionTicket(ticket.ticket_id, cambios, serializarFechasISO);
+  const res = await aplicarActualizacionTicket(ticket.ticket_id, cambios, serializarFechasISO);
+  if (ticket.equipoId && (nuevaEtapa === ETAPAS_KANBAN.EN_PROCESO || nuevaEtapa === ETAPAS_KANBAN.RESUELTO)) {
+    await registrarEventoTicketEnEquipo(
+      {
+        equipoId: ticket.equipoId,
+        ticketId: ticket.ticket_id,
+        tipo: 'intervencion',
+        detalle: notaLimpia
+          ? `[${etiqueta}] Ticket ${ticket.ticket_id}: ${notaLimpia}`
+          : `Ticket ${ticket.ticket_id} actualizado a "${etiqueta}".`,
+        usuarioCodigo: ticket.user_id || null,
+        usuarioNombre: 'Soporte'
+      },
+      ahora
+    );
+  }
+  return res;
 }
 
 /**
@@ -453,7 +525,74 @@ export async function agregarComentarioTicket({ ticket, comentario }, ahora = ne
     cambios.primera_respuesta_en = ahora;
   }
 
-  return aplicarActualizacionTicket(ticket.ticket_id, cambios, serializarFechasISO);
+  const res = await aplicarActualizacionTicket(ticket.ticket_id, cambios, serializarFechasISO);
+  if (ticket.equipoId) {
+    await registrarEventoTicketEnEquipo(
+      {
+        equipoId: ticket.equipoId,
+        ticketId: ticket.ticket_id,
+        tipo: 'intervencion',
+        detalle: `Nota técnica en ticket ${ticket.ticket_id}: ${texto}`,
+        usuarioCodigo: ticket.user_id || null,
+        usuarioNombre: 'Soporte'
+      },
+      ahora
+    );
+  }
+  return res;
+}
+
+/**
+ * Vincula o cambia el equipo de inventario asociado a un ticket desde Soporte.
+ */
+export async function vincularEquipoATicket({ ticket, equipo }, ahora = new Date()) {
+  if (!ticket?.ticket_id) {
+    throw new Error('Ticket inválido.');
+  }
+  const venceActual = normalizarFechaOpcional(ticket.vence_en);
+  const equipoId = equipo ? (equipo.id || equipo.codigo) : null;
+  const equipoCodigo = equipo ? equipo.codigo : null;
+  const equipoResumen = equipo
+    ? `${equipo.codigo} · ${equipo.marca} ${equipo.modelo}`
+    : null;
+
+  const detalle = equipo
+    ? `Equipo vinculado al ticket: ${equipo.codigo} · ${equipo.categoria} ${equipo.marca} ${equipo.modelo}.`
+    : 'Se desvinculó el equipo asociado al ticket.';
+
+  const cambios = {
+    estado: ticket.estado || ESTADOS_TICKET.PENDIENTE,
+    equipoId,
+    equipoCodigo,
+    equipoResumen,
+    actualizado_en: ahora,
+    historial_eventos: anexarEventoHistorial(ticket, {
+      tipo: 'equipo',
+      etapa: obtenerEtapaOperativaTicket(ticket),
+      autor: 'Soporte',
+      detalle,
+      fecha: ahora.toISOString()
+    })
+  };
+  if (venceActual) {
+    cambios.vence_en = venceActual;
+  }
+
+  const res = await aplicarActualizacionTicket(ticket.ticket_id, cambios, serializarFechasISO);
+  if (equipoId) {
+    await registrarEventoTicketEnEquipo(
+      {
+        equipoId,
+        ticketId: ticket.ticket_id,
+        tipo: 'ticket',
+        detalle: `Ticket ${ticket.ticket_id} vinculado al equipo desde Mesa de Ayuda (${ticket.titulo}).`,
+        usuarioCodigo: ticket.user_id || null,
+        usuarioNombre: ticket.nombre_apellido || 'Soporte'
+      },
+      ahora
+    );
+  }
+  return res;
 }
 
 /**

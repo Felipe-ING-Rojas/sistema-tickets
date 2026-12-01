@@ -115,7 +115,16 @@ export function construirDocumentoUsuario(datos, ahora = new Date(), convertirTi
  * @param {(fecha: Date) => any} [convertirTimestamp=(d) => d]
  */
 export function construirDocumentoTicket(
-  { ticket_id, usuario, titulo, descripcion, prioridad = PRIORIDADES_TICKET.NORMAL },
+  {
+    ticket_id,
+    usuario,
+    titulo,
+    descripcion,
+    prioridad = PRIORIDADES_TICKET.NORMAL,
+    equipoId = null,
+    equipoCodigo = null,
+    equipoResumen = null
+  },
   ahora = new Date(),
   convertirTimestamp = (d) => d
 ) {
@@ -166,6 +175,9 @@ export function construirDocumentoTicket(
     primera_respuesta_en: null,
     resuelto_en: null,
     nota_resolucion: null,
+    equipoId: equipoId ? String(equipoId).trim() : null,
+    equipoCodigo: equipoCodigo ? String(equipoCodigo).trim() : null,
+    equipoResumen: equipoResumen ? String(equipoResumen).trim() : null,
     historial_eventos: [
       {
         tipo: 'creacion',

@@ -15,6 +15,8 @@ import {
   obtenerEstadoPasswordAdmin,
   verificarPasswordAdmin
 } from '../core/userService.js';
+import { escucharTodosLosEquipos } from '../modules/inventory/inventoryService.js';
+import { crearControladorInventario } from '../modules/inventory/inventoryUi.js';
 import { renderizarGraficoAreas, renderizarGraficoEstadoSvg } from '../modules/tickets/ticketCharts.js';
 import {
   ESTADOS_TICKET,
@@ -42,7 +44,8 @@ import {
   guardarPlantillasRespuesta,
   obtenerLineaTiempoTicket,
   obtenerPlantillasRespuesta,
-  restablecerPlantillasPorDefecto
+  restablecerPlantillasPorDefecto,
+  vincularEquipoATicket
 } from '../modules/tickets/ticketService.js';
 
 const CLAVE_SESION_SOPORTE = 'sistema_tickets_soporte_auth_v1';
@@ -77,7 +80,7 @@ const META_VISTAS = Object.freeze({
   },
   erp: {
     titulo: 'Operaciones e Inventario (ERP)',
-    subtitulo: 'Vista previa modular · Próximamente en Fase 3'
+    subtitulo: 'Inventario de activos, asignaciones por usuario y hoja de vida'
   },
   configuracion: {
     titulo: 'Configuración',
@@ -115,12 +118,14 @@ const estadoPanel = {
   busquedaUsuarioArea: '',
   tickets: [],
   usuarios: [],
+  equipos: [],
   plantillas: [],
   ticketDetalleId: null,
   modoDatos: 'local',
   metadata: { fromCache: false, hasPendingWrites: false },
   desuscribirListener: null,
   desuscribirUsuarios: null,
+  desuscribirEquipos: null,
   intervaloReloj: null,
   modalEstado: { ticket: null, nuevoEstado: null },
   modalExtension: { ticket: null, alTopeSeleccionado: false },
@@ -128,6 +133,18 @@ const estadoPanel = {
 };
 
 const dom = {};
+
+const controladorErp = crearControladorInventario({
+  getState: () => estadoPanel,
+  escaparHtml,
+  formatearFechaSantiago,
+  mostrarFeedback,
+  onCambiarAVistaErp: () => cambiarVista('erp'),
+  onAbrirTicket: (ticketId) => {
+    cambiarVista('tickets');
+    abrirDrawerDetalle(ticketId);
+  }
+});
 
 function capturarElementos() {
   dom.pantallaAcceso = document.getElementById('pantalla-acceso-soporte');
@@ -213,6 +230,7 @@ function capturarElementos() {
   dom.drawerTicketBadges = document.getElementById('drawer-ticket-badges');
   dom.drawerTicketDesc = document.getElementById('drawer-ticket-desc');
   dom.drawerTicketMeta = document.getElementById('drawer-ticket-meta');
+  dom.drawerTicketEquipoInfo = document.getElementById('drawer-ticket-equipo-info');
   dom.drawerSelectEtapa = document.getElementById('drawer-select-etapa');
   dom.drawerActionButtons = document.getElementById('drawer-action-buttons');
   dom.drawerTemplateChips = document.getElementById('drawer-template-chips');
@@ -268,6 +286,8 @@ function capturarElementos() {
   dom.btnConfirmarClaveAdmin = document.getElementById('btn-confirmar-modal-clave-admin');
   dom.btnCerrarModalClaveAdmin = document.getElementById('btn-cerrar-modal-clave-admin');
   dom.btnCancelarModalClaveAdmin = document.getElementById('btn-cancelar-modal-clave-admin');
+
+  controladorErp.capturarElementosErp();
 }
 
 function escaparHtml(valor) {
@@ -582,12 +602,17 @@ function renderizarTablaTickets(filtrados, ahora) {
       const evalPlazo = evaluarEstadoPlazoTicket(ticket, ahora);
       const vencido = evalPlazo.estaVencido24h;
       const esPendiente = ticket.estado === ESTADOS_TICKET.PENDIENTE;
+      const etiquetaEquipo = ticket.equipoResumen || ticket.equipoCodigo || '';
+      const badgeEquipo = etiquetaEquipo
+        ? `<span class="badge badge-equipo" style="margin-top: 4px;">💻 ${escaparHtml(etiquetaEquipo)}</span>`
+        : '';
 
       return `
         <tr class="${vencido ? 'row-vencido' : ''}" data-open-ticket="${escaparHtml(ticket.ticket_id)}">
           <td>
             <span class="ticket-id">${escaparHtml(ticket.ticket_id)}</span>
             <span class="table-ticket-title" title="${escaparHtml(ticket.titulo)}">${escaparHtml(ticket.titulo)}</span>
+            ${badgeEquipo}
           </td>
           <td>
             <strong>${escaparHtml(ticket.nombre_apellido)}</strong>
@@ -639,6 +664,11 @@ function renderizarKanbanTickets(filtrados, ahora) {
               .map((opt) => `<option value="${opt.id}" ${opt.id === etapaActual ? 'selected' : ''}>${opt.titulo}</option>`)
               .join('');
 
+            const etiquetaEquipo = ticket.equipoResumen || ticket.equipoCodigo || '';
+            const badgeEquipo = etiquetaEquipo
+              ? `<div><span class="badge badge-equipo">💻 ${escaparHtml(etiquetaEquipo)}</span></div>`
+              : '';
+
             return `
               <article
                 class="kanban-card ${evalPlazo.estaVencido24h ? 'kanban-card-vencido' : ''}"
@@ -654,6 +684,7 @@ function renderizarKanbanTickets(filtrados, ahora) {
                 <div class="kanban-card-client">
                   <strong>${escaparHtml(ticket.nombre_apellido)}</strong> · ${escaparHtml(ticket.area_trabajo)}
                 </div>
+                ${badgeEquipo}
                 <div>${construirBadgeSla(ticket, ahora)}</div>
                 <div class="kanban-card-footer">
                   <select
@@ -860,6 +891,42 @@ function renderizarDetalleDrawer() {
     <div class="drawer-meta-item"><span>Extensiones aplicadas</span><strong>${Number(ticket.extensiones_count || 0)}</strong></div>
   `;
 
+  const equipoVinculado = ticket.equipoId
+    ? estadoPanel.equipos.find((e) => (e.id || e.codigo) === ticket.equipoId || e.codigo === ticket.equipoCodigo)
+    : null;
+  const textoEquipo = equipoVinculado
+    ? `${equipoVinculado.codigo} · ${equipoVinculado.categoria} ${equipoVinculado.marca} ${equipoVinculado.modelo}`
+    : (ticket.equipoResumen || ticket.equipoCodigo || '');
+
+  const tarjetaEquipoHtml = textoEquipo
+    ? `<div class="drawer-equipo-card">
+        <div>
+          <strong>💻 ${escaparHtml(textoEquipo)}</strong>
+          ${equipoVinculado ? `<span class="table-sub">S/N: ${escaparHtml(equipoVinculado.numeroSerie || 'Sin serie')} · Estado: ${escaparHtml(equipoVinculado.estado)}</span>` : ''}
+        </div>
+        ${ticket.equipoId ? `<button type="button" class="btn-action btn-action-extender" data-ver-hoja-vida-equipo="${escaparHtml(ticket.equipoId)}">Hoja de Vida</button>` : ''}
+      </div>`
+    : '<span class="field-hint">Este ticket no tiene un activo de inventario vinculado.</span>';
+
+  const opcionesEquiposHtml = [
+    '<option value="">— Sin equipo vinculado —</option>',
+    ...estadoPanel.equipos.map((eq) => {
+      const idVal = eq.id || eq.codigo;
+      const sel = ticket.equipoId === idVal ? 'selected' : '';
+      return `<option value="${escaparHtml(idVal)}" ${sel}>${escaparHtml(eq.codigo)} · ${escaparHtml(eq.marca)} ${escaparHtml(eq.modelo)}</option>`;
+    })
+  ].join('');
+
+  dom.drawerTicketEquipoInfo.innerHTML = `
+    ${tarjetaEquipoHtml}
+    <div class="drawer-equipo-link-row">
+      <select id="drawer-select-equipo" class="filter-select" aria-label="Vincular o cambiar equipo del ticket">
+        ${opcionesEquiposHtml}
+      </select>
+      <button id="btn-drawer-vincular-equipo" type="button" class="btn-secondary">Vincular</button>
+    </div>
+  `;
+
   if (['abierto', 'en_proceso', 'esperando_cliente', 'resuelto'].includes(etapa)) {
     dom.drawerSelectEtapa.value = etapa;
     dom.drawerSelectEtapa.disabled = false;
@@ -935,6 +1002,7 @@ function renderizarTodo() {
   renderizarDashboard(metricas);
   renderizarVistaTickets(clasificacion, ahora);
   renderizarCrmUsuarios();
+  controladorErp.renderizarErp();
   renderizarDetalleDrawer();
 }
 
@@ -1328,6 +1396,9 @@ async function iniciarPanelSoporte() {
   if (typeof estadoPanel.desuscribirUsuarios === 'function') {
     estadoPanel.desuscribirUsuarios();
   }
+  if (typeof estadoPanel.desuscribirEquipos === 'function') {
+    estadoPanel.desuscribirEquipos();
+  }
 
   estadoPanel.desuscribirListener = await escucharTodosLosTickets(
     ({ tickets, metadata, modo }) => {
@@ -1352,6 +1423,17 @@ async function iniciarPanelSoporte() {
     }
   );
 
+  estadoPanel.desuscribirEquipos = await escucharTodosLosEquipos(
+    ({ equipos }) => {
+      estadoPanel.equipos = equipos;
+      controladorErp.renderizarErp();
+      renderizarDetalleDrawer();
+    },
+    (error) => {
+      console.error('[Workspace] Error al escuchar equipos:', error);
+    }
+  );
+
   if (estadoPanel.intervaloReloj) {
     clearInterval(estadoPanel.intervaloReloj);
   }
@@ -1362,6 +1444,7 @@ function bloquearPanelSoporte() {
   sessionStorage.removeItem(CLAVE_SESION_SOPORTE);
   estadoPanel.autenticado = false;
   cerrarDrawerDetalle();
+  controladorErp.cerrarDrawerEquipo();
 
   if (typeof estadoPanel.desuscribirListener === 'function') {
     estadoPanel.desuscribirListener();
@@ -1370,6 +1453,10 @@ function bloquearPanelSoporte() {
   if (typeof estadoPanel.desuscribirUsuarios === 'function') {
     estadoPanel.desuscribirUsuarios();
     estadoPanel.desuscribirUsuarios = null;
+  }
+  if (typeof estadoPanel.desuscribirEquipos === 'function') {
+    estadoPanel.desuscribirEquipos();
+    estadoPanel.desuscribirEquipos = null;
   }
   if (estadoPanel.intervaloReloj) {
     clearInterval(estadoPanel.intervaloReloj);
@@ -1437,13 +1524,20 @@ function enlazarEventos() {
     estadoPanel.busquedaGlobal = event.target.value;
     if (estadoPanel.vistaActual === 'crm') {
       renderizarCrmUsuarios();
+    } else if (estadoPanel.vistaActual === 'erp') {
+      controladorErp.renderizarErp();
     } else {
       renderizarTodo();
     }
   });
 
   dom.globalSearch.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && estadoPanel.vistaActual !== 'tickets' && estadoPanel.vistaActual !== 'crm') {
+    if (
+      event.key === 'Enter' &&
+      estadoPanel.vistaActual !== 'tickets' &&
+      estadoPanel.vistaActual !== 'crm' &&
+      estadoPanel.vistaActual !== 'erp'
+    ) {
       event.preventDefault();
       cambiarVista('tickets');
     }
@@ -1558,6 +1652,42 @@ function enlazarEventos() {
     }
   });
   dom.drawerActionButtons.addEventListener('click', manejarClickAccionesTicket);
+
+  dom.drawerTicketEquipoInfo.addEventListener('click', async (event) => {
+    const btnVerEquipo = event.target.closest('[data-ver-hoja-vida-equipo]');
+    if (btnVerEquipo) {
+      const equipoId = btnVerEquipo.dataset.verHojaVidaEquipo;
+      cerrarDrawerDetalle();
+      controladorErp.abrirDrawerEquipo(equipoId);
+      return;
+    }
+
+    const btnVincular = event.target.closest('#btn-drawer-vincular-equipo');
+    if (btnVincular) {
+      const ticket = estadoPanel.tickets.find((t) => t.ticket_id === estadoPanel.ticketDetalleId);
+      const select = document.getElementById('drawer-select-equipo');
+      if (!ticket || !select) return;
+
+      const equipoId = select.value;
+      const equipo = equipoId
+        ? estadoPanel.equipos.find((e) => (e.id || e.codigo) === equipoId) || null
+        : null;
+
+      btnVincular.disabled = true;
+      try {
+        await vincularEquipoATicket({ ticket, equipo });
+        mostrarFeedback(
+          dom.drawerFeedback,
+          'success',
+          equipo ? `Equipo ${equipo.codigo} vinculado al ticket.` : 'Equipo desvinculado del ticket.'
+        );
+      } catch (error) {
+        mostrarFeedback(dom.drawerFeedback, 'error', error.message || 'No se pudo vincular el equipo.');
+      } finally {
+        btnVincular.disabled = false;
+      }
+    }
+  });
 
   dom.drawerSelectEtapa.addEventListener('change', (event) => {
     if (!estadoPanel.ticketDetalleId) return;
@@ -1729,6 +1859,8 @@ function enlazarEventos() {
 
   window.addEventListener('online', actualizarIndicadorConexion);
   window.addEventListener('offline', actualizarIndicadorConexion);
+
+  controladorErp.enlazarEventosErp();
 }
 
 async function inicializarSoporte() {

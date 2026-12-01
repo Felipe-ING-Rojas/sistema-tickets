@@ -1,7 +1,8 @@
 /**
  * Controlador del Portal de Clientes (index.html):
  * - Si no hay sesión activa: muestra acceso/registro inicial con `USR-XXXXXX`.
- * - Al iniciar sesión: habilita creación de tickets y seguimiento en tiempo real por `user_id`.
+ * - Al iniciar sesión: muestra sus equipos asignados, permite asociar un equipo al crear ticket
+ *   y escucha en tiempo real el estado de sus solicitudes.
  */
 
 import { obtenerContextoDatos } from '../core/firebaseClient.js';
@@ -12,6 +13,8 @@ import {
   obtenerSesionActivaUsuario,
   registrarUsuarioInicial
 } from '../core/userService.js';
+import { formatearResumenEquipo } from '../modules/inventory/inventoryRules.js';
+import { escucharEquiposUsuario } from '../modules/inventory/inventoryService.js';
 import {
   ESTADOS_TICKET,
   ZONA_HORARIA_OBJETIVO,
@@ -42,10 +45,12 @@ const ETIQUETAS_PRIORIDAD = Object.freeze({
 const estadoUI = {
   perfil: null,
   tickets: [],
+  equipos: [],
   filtroEstado: 'todos',
   modoDatos: 'local',
   metadata: { fromCache: false, hasPendingWrites: false },
-  desuscribirListener: null
+  desuscribirListener: null,
+  desuscribirEquipos: null
 };
 
 const dom = {};
@@ -83,8 +88,12 @@ function capturarElementos() {
   dom.formTicket = document.getElementById('form-ticket');
   dom.inputAsunto = document.getElementById('ticket-asunto');
   dom.inputDescripcion = document.getElementById('ticket-descripcion');
+  dom.selectEquipo = document.getElementById('ticket-equipo');
   dom.btnCrearTicket = document.getElementById('btn-crear-ticket');
   dom.feedbackTicket = document.getElementById('ticket-feedback');
+
+  dom.equiposResumen = document.getElementById('equipos-usuario-resumen');
+  dom.listaEquiposUsuario = document.getElementById('lista-equipos-usuario');
 
   dom.filtrosContainer = document.getElementById('historial-filtros');
   dom.listaTickets = document.getElementById('historial-lista');
@@ -102,9 +111,7 @@ function escaparHtml(valor) {
 
 function formatearFechaSantiago(valor) {
   const fecha = normalizarFechaOpcional(valor);
-  if (!fecha) {
-    return '—';
-  }
+  if (!fecha) return '—';
   return FORMATEADOR_FECHA_CL.format(fecha);
 }
 
@@ -170,6 +177,64 @@ function renderizarPerfilEnCabecera(perfil) {
   dom.codigoUsuario.textContent = perfil.user_id;
   dom.nombreUsuario.textContent = perfil.nombre_apellido;
   dom.areaUsuario.textContent = perfil.area_trabajo;
+}
+
+function renderizarEquiposAsignados() {
+  const equipos = estadoUI.equipos;
+  dom.equiposResumen.textContent = equipos.length
+    ? `${equipos.length} equipo(s) asignado(s) a ${estadoUI.perfil.user_id}`
+    : `Sin equipos asignados bajo ${estadoUI.perfil.user_id}`;
+
+  if (!equipos.length) {
+    dom.listaEquiposUsuario.innerHTML = `
+      <div class="empty-state" style="grid-column: 1 / -1; padding: 18px 14px;">
+        <strong>Sin equipos asignados actualmente</strong>
+        <span>Cuando Soporte te asigne un activo, aparecerá aquí automáticamente.</span>
+      </div>
+    `;
+  } else {
+    dom.listaEquiposUsuario.innerHTML = equipos
+      .map(
+        (eq) => `
+        <article class="equipment-mini-card" data-user-equipo="${escaparHtml(eq.codigo)}">
+          <div class="equipment-mini-top">
+            <span class="equipment-code-pill">${escaparHtml(eq.codigo)}</span>
+            <span class="badge badge-etapa-abierto">${escaparHtml(eq.categoria)}</span>
+          </div>
+          <strong style="font-size: 0.9rem; color: var(--text-primary); margin-top: 2px;">
+            ${escaparHtml(eq.marca)} ${escaparHtml(eq.modelo)}
+          </strong>
+          <span class="field-hint">
+            S/N: ${escaparHtml(eq.numeroSerie || 'Sin serie')} · ${escaparHtml(eq.estado)}
+          </span>
+        </article>
+      `
+      )
+      .join('');
+  }
+
+  // Sincronizar opciones del selector "Equipo involucrado" en el formulario
+  const valorPrevio = dom.selectEquipo.value;
+  if (equipos.length > 0) {
+    const opcionesEquipos = equipos
+      .map((eq) => {
+        const idVal = eq.id || eq.codigo;
+        return `<option value="${escaparHtml(idVal)}">${escaparHtml(formatearResumenEquipo(eq))}</option>`;
+      })
+      .join('');
+    dom.selectEquipo.innerHTML =
+      opcionesEquipos +
+      '<option value="__otro__">Otro equipo no listado</option>' +
+      '<option value="__no_aplica__">No aplica / Consulta general</option>';
+  } else {
+    dom.selectEquipo.innerHTML =
+      '<option value="__otro__">Equipo no asignado / Otro</option>' +
+      '<option value="__no_aplica__">No aplica / Consulta general</option>';
+  }
+
+  if (Array.from(dom.selectEquipo.options).some((opt) => opt.value === valorPrevio)) {
+    dom.selectEquipo.value = valorPrevio;
+  }
 }
 
 function renderizarFiltros() {
@@ -249,6 +314,11 @@ function renderizarHistorial() {
         }
       }
 
+      const etiquetaEquipo = ticket.equipoResumen || ticket.equipoCodigo || '';
+      const badgeEquipo = etiquetaEquipo
+        ? `<span class="badge badge-equipo">💻 ${escaparHtml(etiquetaEquipo)}</span>`
+        : '';
+
       const nota = typeof ticket.nota_resolucion === 'string' ? ticket.nota_resolucion.trim() : '';
       const tieneGestion = estadoBase !== ESTADOS_TICKET.PENDIENTE || nota.length > 0;
 
@@ -271,6 +341,7 @@ function renderizarHistorial() {
             </div>
             <div class="ticket-badges">
               ${enCola ? '<span class="badge badge-sync-pending">En cola offline</span>' : ''}
+              ${badgeEquipo}
               ${badgeSla}
               <span class="badge badge-prioridad-${escaparHtml(prioridad)}">${escaparHtml(etiquetaPrioridad)}</span>
               <span class="badge badge-etapa-${escaparHtml(etapa)}">${escaparHtml(etiquetaEstado)}</span>
@@ -289,10 +360,14 @@ function renderizarHistorial() {
     .join('');
 }
 
-async function iniciarListenerHistorial(userId) {
+async function iniciarListenersUsuario(userId) {
   if (typeof estadoUI.desuscribirListener === 'function') {
     estadoUI.desuscribirListener();
     estadoUI.desuscribirListener = null;
+  }
+  if (typeof estadoUI.desuscribirEquipos === 'function') {
+    estadoUI.desuscribirEquipos();
+    estadoUI.desuscribirEquipos = null;
   }
 
   estadoUI.desuscribirListener = await escucharTicketsUsuario(
@@ -311,6 +386,17 @@ async function iniciarListenerHistorial(userId) {
         'error',
         'Ocurrió un error al escuchar actualizaciones en tiempo real desde Firestore.'
       );
+    }
+  );
+
+  estadoUI.desuscribirEquipos = await escucharEquiposUsuario(
+    userId,
+    ({ equipos }) => {
+      estadoUI.equipos = equipos;
+      renderizarEquiposAsignados();
+    },
+    (error) => {
+      console.error('[Vista Usuario] Error en listener de equipos:', error);
     }
   );
 }
@@ -332,7 +418,7 @@ async function activarPortalUsuario(perfil, mensajeBienvenida = '') {
   }
 
   actualizarIndicadorConexion();
-  await iniciarListenerHistorial(perfil.user_id);
+  await iniciarListenersUsuario(perfil.user_id);
 
   if (mensajeBienvenida) {
     mostrarFeedback(dom.feedbackTicket, 'success', mensajeBienvenida);
@@ -346,8 +432,13 @@ function mostrarPantallaAcceso() {
     estadoUI.desuscribirListener();
     estadoUI.desuscribirListener = null;
   }
+  if (typeof estadoUI.desuscribirEquipos === 'function') {
+    estadoUI.desuscribirEquipos();
+    estadoUI.desuscribirEquipos = null;
+  }
   estadoUI.perfil = null;
   estadoUI.tickets = [];
+  estadoUI.equipos = [];
 
   dom.portalShell.classList.add('oculto');
   dom.registroOverlay.classList.remove('oculto');
@@ -423,6 +514,23 @@ async function manejarSubmitTicket(event) {
   const prioridadSeleccionada =
     dom.formTicket.querySelector('input[name="prioridad"]:checked')?.value || 'normal';
 
+  const seleccionEquipo = dom.selectEquipo.value;
+  let equipoId = null;
+  let equipoCodigo = null;
+  let equipoResumen = null;
+
+  if (seleccionEquipo === '__otro__') {
+    equipoCodigo = 'OTRO';
+    equipoResumen = 'Otro equipo no listado';
+  } else if (seleccionEquipo && seleccionEquipo !== '__no_aplica__') {
+    const eq = estadoUI.equipos.find((e) => (e.id || e.codigo) === seleccionEquipo);
+    if (eq) {
+      equipoId = eq.id || eq.codigo;
+      equipoCodigo = eq.codigo;
+      equipoResumen = `${eq.codigo} · ${eq.marca} ${eq.modelo}`;
+    }
+  }
+
   dom.btnCrearTicket.disabled = true;
   dom.btnCrearTicket.textContent = 'Enviando...';
 
@@ -431,7 +539,10 @@ async function manejarSubmitTicket(event) {
       usuario: estadoUI.perfil,
       titulo: dom.inputAsunto.value,
       descripcion: dom.inputDescripcion.value,
-      prioridad: prioridadSeleccionada
+      prioridad: prioridadSeleccionada,
+      equipoId,
+      equipoCodigo,
+      equipoResumen
     });
 
     dom.formTicket.reset();
@@ -439,6 +550,7 @@ async function manejarSubmitTicket(event) {
     if (radioNormal) {
       radioNormal.checked = true;
     }
+    renderizarEquiposAsignados();
 
     if (resultado.enColaOffline) {
       mostrarFeedback(
