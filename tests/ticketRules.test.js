@@ -10,6 +10,21 @@
  */
 
 import {
+  ESTADOS_CLIENTE_CRM,
+  TIPOS_BITACORA_CRM,
+  calcularMetricasCrm,
+  construirDocumentoCliente,
+  construirEntradaBitacora,
+  construirMapaUsuarioACliente,
+  esCodigoClienteValido,
+  formatearRutChileno,
+  generarCodigoCliente,
+  generarCsvClientes,
+  normalizarUsuariosVinculados,
+  validarDatosCliente,
+  validarRutChileno
+} from '../src/modules/crm/crmRules.js';
+import {
   ESTADOS_EQUIPO,
   aplicarAsignacionEquipo,
   aplicarCambioEstadoEquipo,
@@ -436,6 +451,119 @@ export function ejecutarPruebasTicketRules() {
     const csvInv = generarCsvInventario([equipoDevuelto], { 'EQ-0001': 1 });
     assert(csvInv.startsWith('\uFEFFCódigo;Categoría;'), 'CSV inventario incluye BOM y encabezado');
     assert(csvInv.includes('EQ-0001;Notebook;HP;Victus 15'), 'CSV inventario incluye datos del equipo');
+  });
+
+  // --- CRM Clientes (RUT chileno, vinculación USR, métricas y bitácora) ---
+  prueba('CRM: formateo y validación matemática (módulo 11) de RUT chileno', () => {
+    assertIgual(formatearRutChileno('123456785'), '12.345.678-5', 'Formatea 8 dígitos + DV');
+    assertIgual(formatearRutChileno('11111112k'), '11.111.112-K', 'Normaliza dígito K a mayúscula');
+    assertIgual(formatearRutChileno('760000000'), '76.000.000-0', 'Calcula formato con DV 0');
+
+    assert(validarRutChileno('12.345.678-5'), 'Acepta RUT válido con puntos y guión');
+    assert(validarRutChileno('11111112k'), 'Acepta RUT válido sin formato con k minúscula');
+    assert(validarRutChileno('76.000.000-0'), 'Acepta RUT válido con DV 0');
+    assert(!validarRutChileno('12.345.678-9'), 'Rechaza RUT con dígito verificador inválido');
+    assert(!validarRutChileno('123-4'), 'Rechaza RUT demasiado corto');
+    assert(!validarRutChileno(''), 'Rechaza RUT vacío');
+  });
+
+  prueba('CRM: código correlativo, alta de cliente, bitácora, vinculación USR y métricas', () => {
+    assertIgual(generarCodigoCliente([]), 'CLI-0001', 'Primer cliente debe ser CLI-0001');
+    assertIgual(
+      generarCodigoCliente([{ codigo: 'CLI-0001' }, { codigo: 'CLI-0003' }]),
+      'CLI-0004',
+      'Correlativo siguiente CLI-0004'
+    );
+    assert(esCodigoClienteValido('CLI-0001'), 'Código CLI-0001 válido');
+    assert(!esCodigoClienteValido('CLI-12'), 'Rechaza código corto');
+
+    const valError = validarDatosCliente({
+      nombre: '',
+      rut: '12.345.678-9',
+      tipoServicio: 'Invalido',
+      contactoPrincipal: { nombre: '' }
+    });
+    assert(!valError.valido && valError.errores.length >= 3, 'Reporta errores de validación CRM');
+
+    const ahora = new Date('2026-12-01T18:00:00Z');
+    const cli1 = construirDocumentoCliente(
+      {
+        codigo: 'CLI-0001',
+        nombre: 'Constructora Andina SpA',
+        rut: '760000000',
+        tipoServicio: 'Contrato Mensual',
+        estado: ESTADOS_CLIENTE_CRM.ACTIVO,
+        contactoPrincipal: {
+          nombre: 'Rodrigo Muñoz',
+          cargo: 'Gerente TI',
+          telefono: '+56 9 1111 2222',
+          email: 'rodrigo@andina.cl'
+        },
+        ubicacion: {
+          ciudad: 'Santiago',
+          direccion: 'Av. Providencia 1234',
+          referenciaTerreno: 'Torre B, piso 4'
+        },
+        usuariosVinculados: ['usr-ab12cd', 'USR-AB12CD', 'INVALIDO']
+      },
+      ahora,
+      (d) => d.toISOString()
+    );
+
+    assertIgual(cli1.rut, '76.000.000-0', 'RUT guardado formateado');
+    assertIgual(cli1.usuariosVinculados.length, 1, 'Normaliza y deduplica usuarios USR');
+    assertIgual(cli1.usuariosVinculados[0], 'USR-AB12CD', 'Código USR normalizado en mayúsculas');
+    assertIgual(cli1.bitacora.length, 1, 'Registra entrada inicial en bitácora');
+
+    const nota = construirEntradaBitacora(
+      {
+        autor: 'Adolfo',
+        tipo: TIPOS_BITACORA_CRM[0],
+        texto: 'Visita técnica en terreno realizada con éxito.'
+      },
+      new Date('2026-12-01T19:00:00Z')
+    );
+    cli1.bitacora.push(nota);
+    assertIgual(cli1.bitacora.length, 2, 'Agrega nota cronológica a bitácora');
+
+    const cli2 = construirDocumentoCliente(
+      {
+        codigo: 'CLI-0002',
+        nombre: 'Logística Sur Ltda',
+        rut: '12.345.678-5',
+        tipoServicio: 'Proyecto / Garantía 30d',
+        estado: ESTADOS_CLIENTE_CRM.EN_GARANTIA,
+        contactoPrincipal: { nombre: 'Ana Pérez' },
+        usuariosVinculados: ['USR-XY98ZW']
+      },
+      ahora,
+      (d) => d.toISOString()
+    );
+
+    const usuarios = [
+      { user_id: 'USR-AB12CD', nombre_apellido: 'Camila Rojas', area_trabajo: 'TI' },
+      { user_id: 'USR-XY98ZW', nombre_apellido: 'Pedro Soto', area_trabajo: 'Bodega' },
+      { user_id: 'USR-SINEMP', nombre_apellido: 'Luis Vega', area_trabajo: 'Finanzas' }
+    ];
+
+    const mapa = construirMapaUsuarioACliente([cli1, cli2]);
+    assertIgual(mapa.get('USR-AB12CD')?.codigo, 'CLI-0001', 'Mapea USR-AB12CD a CLI-0001');
+    assertIgual(mapa.get('USR-SINEMP'), undefined, 'Usuario sin empresa no está en el mapa');
+    assertIgual(normalizarUsuariosVinculados(['USR-AB12CD', 'usr-ab12cd', 'bad']).length, 1, 'Normaliza lista USR');
+
+    const metricas = calcularMetricasCrm([cli1, cli2], usuarios);
+    assertIgual(metricas.totalClientes, 2, 'Total clientes 2');
+    assertIgual(metricas.clientesActivos, 1, 'Clientes activos 1');
+    assertIgual(metricas.conContratoMensual, 1, 'Con contrato mensual 1');
+    assertIgual(metricas.enGarantia, 1, 'En garantía 1');
+    assertIgual(metricas.solicitantesSinEmpresa, 1, '1 solicitante sin empresa vinculada');
+
+    const csvCli = generarCsvClientes([cli1], {
+      'CLI-0001': { equipos: 3, ticketsAbiertos: 1, ticketsTotales: 4 }
+    });
+    assert(csvCli.startsWith('\uFEFFCódigo;Razón Social / Cliente;RUT;'), 'CSV clientes incluye BOM y encabezados');
+    assert(csvCli.includes('CLI-0001;Constructora Andina SpA;76.000.000-0'), 'CSV clientes incluye datos del cliente');
+    assert(csvCli.includes(';3;1;4;'), 'CSV clientes incluye conteos de equipos y tickets');
   });
 
   const aprobadas = casos.filter((c) => c.ok).length;

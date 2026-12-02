@@ -7,6 +7,7 @@
  * - Drawer lateral: Hoja de Vida del Equipo con línea de tiempo completa y tickets asociados
  */
 
+import { construirMapaUsuarioACliente } from '../crm/crmRules.js';
 import { obtenerClaveDiaSantiago } from '../tickets/ticketRules.js';
 import {
   ESTADOS_EQUIPO,
@@ -33,6 +34,7 @@ export function crearControladorInventario({
   formatearFechaSantiago,
   mostrarFeedback,
   onAbrirTicket,
+  onAbrirCliente,
   onCambiarAVistaErp
 }) {
   const erpDom = {};
@@ -125,7 +127,8 @@ export function crearControladorInventario({
   }
 
   function obtenerEquiposFiltrados() {
-    const { equipos, busquedaGlobal } = getState();
+    const { equipos, clientes = [], busquedaGlobal } = getState();
+    const mapaUserCliente = construirMapaUsuarioACliente(clientes);
     const texto = (erpEstado.busqueda || busquedaGlobal || '').trim().toLowerCase();
 
     return equipos.filter((eq) => {
@@ -136,7 +139,9 @@ export function crearControladorInventario({
         return false;
       }
       if (texto) {
-        const pajar = `${eq.codigo} ${eq.categoria} ${eq.marca} ${eq.modelo} ${eq.numeroSerie || ''} ${eq.asignadoA?.codigoUsuario || ''} ${eq.asignadoA?.nombreUsuario || ''} ${eq.asignadoA?.area || ''}`.toLowerCase();
+        const codUsr = String(eq.asignadoA?.codigoUsuario || '').trim().toUpperCase();
+        const cli = codUsr ? mapaUserCliente.get(codUsr) : null;
+        const pajar = `${eq.codigo} ${eq.categoria} ${eq.marca} ${eq.modelo} ${eq.numeroSerie || ''} ${eq.asignadoA?.codigoUsuario || ''} ${eq.asignadoA?.nombreUsuario || ''} ${eq.asignadoA?.area || ''} ${cli?.nombre || ''} ${cli?.rut || ''}`.toLowerCase();
         if (!pajar.includes(texto)) return false;
       }
       return true;
@@ -199,13 +204,23 @@ export function crearControladorInventario({
         </tr>
       `;
     } else {
+      const { clientes = [] } = getState();
+      const mapaUserCliente = construirMapaUsuarioACliente(clientes);
+
       erpDom.tablaBody.innerHTML = filtrados
         .map((eq) => {
           const idEq = eq.id || eq.codigo;
           const badgeClass = CLASE_ESTADO_EQUIPO[eq.estado] || 'badge-etapa-nulo';
+          const codUsr = String(eq.asignadoA?.codigoUsuario || '').trim().toUpperCase();
+          const cli = codUsr ? mapaUserCliente.get(codUsr) : null;
+          const lineaEmpresa = cli
+            ? `<span class="table-sub"><button type="button" class="crm-inline-link" data-open-cliente-erp="${escaparHtml(cli.id || cli.codigo)}">🏢 ${escaparHtml(cli.nombre)}</button></span>`
+            : '';
+
           const asignado = eq.asignadoA?.codigoUsuario
             ? `<strong>${escaparHtml(eq.asignadoA.nombreUsuario || '')}</strong>
-               <span class="table-sub"><code>${escaparHtml(eq.asignadoA.codigoUsuario)}</code> · ${escaparHtml(eq.asignadoA.area || '')}</span>`
+               <span class="table-sub"><code>${escaparHtml(eq.asignadoA.codigoUsuario)}</code> · ${escaparHtml(eq.asignadoA.area || '')}</span>
+               ${lineaEmpresa}`
             : '<span class="table-sub">En Bodega</span>';
           const totalTickets = Number(conteoTickets[idEq] || conteoTickets[eq.codigo] || 0);
           const esDeBaja = eq.estado === ESTADOS_EQUIPO.DE_BAJA;
@@ -245,7 +260,8 @@ export function crearControladorInventario({
     if (!erpEstado.equipoDetalleId || erpDom.drawer.classList.contains('oculto')) {
       return;
     }
-    const { equipos, tickets } = getState();
+    const { equipos, tickets, clientes = [] } = getState();
+    const mapaUserCliente = construirMapaUsuarioACliente(clientes);
     const equipo = equipos.find((e) => (e.id || e.codigo) === erpEstado.equipoDetalleId);
     if (!equipo) {
       cerrarDrawerEquipo();
@@ -268,9 +284,16 @@ export function crearControladorInventario({
       ? `${equipo.asignadoA.nombreUsuario} (${equipo.asignadoA.codigoUsuario} · ${equipo.asignadoA.area})`
       : 'En Bodega';
 
+    const codUsr = String(equipo.asignadoA?.codigoUsuario || '').trim().toUpperCase();
+    const clienteAsociado = codUsr ? mapaUserCliente.get(codUsr) : null;
+    const empresaHtml = clienteAsociado
+      ? `<button type="button" class="crm-inline-link" data-open-cliente-erp="${escaparHtml(clienteAsociado.id || clienteAsociado.codigo)}">🏢 ${escaparHtml(clienteAsociado.nombre)} (${escaparHtml(clienteAsociado.codigo)})</button>`
+      : 'Sin empresa vinculada';
+
     erpDom.drawerMeta.innerHTML = `
       <div class="drawer-meta-item"><span>N° de Serie</span><strong>${escaparHtml(equipo.numeroSerie || 'Sin registro')}</strong></div>
       <div class="drawer-meta-item"><span>Asignación actual</span><strong>${escaparHtml(asignacionTxt)}</strong></div>
+      <div class="drawer-meta-item"><span>Empresa / Cliente</span><strong>${empresaHtml}</strong></div>
       <div class="drawer-meta-item"><span>Fecha asignación</span><strong>${escaparHtml(formatearFechaSantiago(equipo.asignadoA?.fechaAsignacion))}</strong></div>
       <div class="drawer-meta-item"><span>Alta en inventario</span><strong>${escaparHtml(formatearFechaSantiago(equipo.creadoEn))}</strong></div>
     `;
@@ -426,6 +449,17 @@ export function crearControladorInventario({
   }
 
   function manejarClickTablaOAccion(event) {
+    const btnCliente = event.target.closest('[data-open-cliente-erp]');
+    if (btnCliente) {
+      event.stopPropagation();
+      const clienteId = btnCliente.dataset.openClienteErp;
+      cerrarDrawerEquipo();
+      if (typeof onAbrirCliente === 'function') {
+        onAbrirCliente(clienteId);
+      }
+      return;
+    }
+
     const btnAccion = event.target.closest('[data-erp-accion][data-id]');
     const { equipos } = getState();
 
@@ -468,6 +502,15 @@ export function crearControladorInventario({
     erpDom.btnCerrarDrawer.addEventListener('click', cerrarDrawerEquipo);
     erpDom.drawer.addEventListener('click', (e) => {
       if (e.target === erpDom.drawer) cerrarDrawerEquipo();
+    });
+    erpDom.drawerMeta.addEventListener('click', (e) => {
+      const btnCliente = e.target.closest('[data-open-cliente-erp]');
+      if (!btnCliente) return;
+      const clienteId = btnCliente.dataset.openClienteErp;
+      cerrarDrawerEquipo();
+      if (typeof onAbrirCliente === 'function') {
+        onAbrirCliente(clienteId);
+      }
     });
     erpDom.drawerTimeline.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-abrir-ticket-desde-equipo]');

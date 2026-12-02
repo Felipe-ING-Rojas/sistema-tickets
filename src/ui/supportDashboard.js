@@ -15,6 +15,9 @@ import {
   obtenerEstadoPasswordAdmin,
   verificarPasswordAdmin
 } from '../core/userService.js';
+import { construirMapaUsuarioACliente } from '../modules/crm/crmRules.js';
+import { escucharTodosLosClientes, vincularUsuarioACliente } from '../modules/crm/crmService.js';
+import { crearControladorCrm } from '../modules/crm/crmUi.js';
 import { escucharTodosLosEquipos } from '../modules/inventory/inventoryService.js';
 import { crearControladorInventario } from '../modules/inventory/inventoryUi.js';
 import { renderizarGraficoAreas, renderizarGraficoEstadoSvg } from '../modules/tickets/ticketCharts.js';
@@ -76,7 +79,7 @@ const META_VISTAS = Object.freeze({
   },
   crm: {
     titulo: 'Clientes (CRM)',
-    subtitulo: 'Directorio activo de solicitantes · Módulo CRM completo en Fase 2'
+    subtitulo: 'Cartera de clientes, Ficha 360°, contactos USR y bitácora comercial'
   },
   erp: {
     titulo: 'Operaciones e Inventario (ERP)',
@@ -114,11 +117,10 @@ const estadoPanel = {
   filtroPrioridad: 'todas',
   filtroArea: 'todas',
   busquedaGlobal: '',
-  busquedaUsuarioNombre: '',
-  busquedaUsuarioArea: '',
   tickets: [],
   usuarios: [],
   equipos: [],
+  clientes: [],
   plantillas: [],
   ticketDetalleId: null,
   modoDatos: 'local',
@@ -126,6 +128,7 @@ const estadoPanel = {
   desuscribirListener: null,
   desuscribirUsuarios: null,
   desuscribirEquipos: null,
+  desuscribirClientes: null,
   intervaloReloj: null,
   modalEstado: { ticket: null, nuevoEstado: null },
   modalExtension: { ticket: null, alTopeSeleccionado: false },
@@ -134,12 +137,34 @@ const estadoPanel = {
 
 const dom = {};
 
+const controladorCrm = crearControladorCrm({
+  getState: () => estadoPanel,
+  escaparHtml,
+  formatearFechaSantiago,
+  mostrarFeedback,
+  construirBadgeSla,
+  onCambiarAVistaCrm: () => cambiarVista('crm'),
+  onAbrirTicket: (ticketId) => {
+    cambiarVista('tickets');
+    abrirDrawerDetalle(ticketId);
+  },
+  onAbrirEquipo: (equipoId) => {
+    controladorErp.abrirDrawerEquipo(equipoId);
+  },
+  onAbrirModalClaveUsuario: (usuario) => {
+    abrirModalClaveUsuario(usuario);
+  }
+});
+
 const controladorErp = crearControladorInventario({
   getState: () => estadoPanel,
   escaparHtml,
   formatearFechaSantiago,
   mostrarFeedback,
   onCambiarAVistaErp: () => cambiarVista('erp'),
+  onAbrirCliente: (clienteId) => {
+    controladorCrm.abrirDrawerCrm(clienteId);
+  },
   onAbrirTicket: (ticketId) => {
     cambiarVista('tickets');
     abrirDrawerDetalle(ticketId);
@@ -204,12 +229,8 @@ function capturarElementos() {
   dom.ticketsTablaBody = document.getElementById('tickets-tabla-body');
   dom.ticketsKanbanWrap = document.getElementById('tickets-kanban-wrap');
 
-  // Vista CRM
-  dom.crmResumenGrid = document.getElementById('crm-resumen-grid');
-  dom.buscarUsuarioNombre = document.getElementById('usuarios-buscar-nombre');
-  dom.buscarUsuarioArea = document.getElementById('usuarios-buscar-area');
+  // Vista CRM (delegada a controladorCrm; mantenemos referencia feedbackUsuarios para reset de clave)
   dom.feedbackUsuarios = document.getElementById('usuarios-feedback');
-  dom.listaUsuarios = document.getElementById('lista-usuarios-soporte');
 
   // Vista Configuración
   dom.configAdminEstado = document.getElementById('config-admin-estado');
@@ -230,6 +251,7 @@ function capturarElementos() {
   dom.drawerTicketBadges = document.getElementById('drawer-ticket-badges');
   dom.drawerTicketDesc = document.getElementById('drawer-ticket-desc');
   dom.drawerTicketMeta = document.getElementById('drawer-ticket-meta');
+  dom.drawerTicketClienteInfo = document.getElementById('drawer-ticket-cliente-info');
   dom.drawerTicketEquipoInfo = document.getElementById('drawer-ticket-equipo-info');
   dom.drawerSelectEtapa = document.getElementById('drawer-select-etapa');
   dom.drawerActionButtons = document.getElementById('drawer-action-buttons');
@@ -287,6 +309,7 @@ function capturarElementos() {
   dom.btnCerrarModalClaveAdmin = document.getElementById('btn-cerrar-modal-clave-admin');
   dom.btnCancelarModalClaveAdmin = document.getElementById('btn-cancelar-modal-clave-admin');
 
+  controladorCrm.capturarElementosCrm();
   controladorErp.capturarElementosErp();
 }
 
@@ -716,102 +739,6 @@ function renderizarKanbanTickets(filtrados, ahora) {
     .join('');
 }
 
-function renderizarCrmUsuarios() {
-  if (!dom.badgeUsuarios || !dom.listaUsuarios) return;
-
-  dom.badgeUsuarios.textContent = String(estadoPanel.usuarios.length);
-
-  const areasSet = new Set(
-    estadoPanel.usuarios.map((u) => String(u.area_trabajo || '').trim().toLowerCase()).filter(Boolean)
-  );
-  const conClave = estadoPanel.usuarios.filter((u) => u.tiene_password).length;
-  const ticketsActivos = estadoPanel.tickets.filter((t) => t.estado === ESTADOS_TICKET.PENDIENTE).length;
-
-  dom.crmResumenGrid.innerHTML = `
-    <article class="metric-card">
-      <div class="metric-label">Clientes Registrados</div>
-      <div class="metric-value">${estadoPanel.usuarios.length}</div>
-      <div class="metric-sub">Códigos únicos USR-XXXXXX</div>
-    </article>
-    <article class="metric-card">
-      <div class="metric-label">Áreas / Cuentas</div>
-      <div class="metric-value">${areasSet.size}</div>
-      <div class="metric-sub">Departamentos con registro activo</div>
-    </article>
-    <article class="metric-card">
-      <div class="metric-label">Credenciales Activas</div>
-      <div class="metric-value">${conClave}</div>
-      <div class="metric-sub">Con contraseña SHA-256 configurada</div>
-    </article>
-    <article class="metric-card">
-      <div class="metric-label">Solicitudes Abiertas</div>
-      <div class="metric-value">${ticketsActivos}</div>
-      <div class="metric-sub">Tickets pendientes en seguimiento</div>
-    </article>
-  `;
-
-  const filtroNombre = (estadoPanel.busquedaUsuarioNombre || estadoPanel.busquedaGlobal).trim().toLowerCase();
-  const filtroArea = estadoPanel.busquedaUsuarioArea.trim().toLowerCase();
-
-  const filtrados = estadoPanel.usuarios.filter((u) => {
-    const matchNombre = !filtroNombre
-      || String(u.nombre_apellido || '').toLowerCase().includes(filtroNombre)
-      || String(u.user_id || '').toLowerCase().includes(filtroNombre)
-      || String(u.area_trabajo || '').toLowerCase().includes(filtroNombre);
-    const matchArea = !filtroArea
-      || String(u.area_trabajo || '').toLowerCase().includes(filtroArea);
-    return matchNombre && matchArea;
-  });
-
-  if (!filtrados.length) {
-    const msg = estadoPanel.usuarios.length === 0
-      ? 'Aún no hay usuarios registrados.'
-      : 'No hay clientes que coincidan con el filtro aplicado.';
-    dom.listaUsuarios.innerHTML = `
-      <div class="empty-state">
-        <strong>Sin clientes encontrados</strong>
-        <span>${escaparHtml(msg)}</span>
-      </div>
-    `;
-    return;
-  }
-
-  dom.listaUsuarios.innerHTML = filtrados
-    .map((u) => {
-      const estadoClave = u.tiene_password
-        ? '<span class="badge badge-estado-resuelto">Contraseña activa</span>'
-        : '<span class="badge badge-estado-pendiente">Sin contraseña</span>';
-      const ultimaClave = u.password_actualizada_en
-        ? `<span><strong>Clave actualizada:</strong> ${escaparHtml(formatearFechaSantiago(u.password_actualizada_en))}</span>`
-        : '';
-
-      return `
-        <article class="user-admin-card" data-user-id="${escaparHtml(u.user_id)}">
-          <div class="user-admin-info">
-            <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
-              <span class="user-code">${escaparHtml(u.user_id)}</span>
-              <span class="user-admin-name">${escaparHtml(u.nombre_apellido)}</span>
-              ${estadoClave}
-            </div>
-            <div class="user-admin-meta">
-              <span><strong>Área:</strong> ${escaparHtml(u.area_trabajo)}</span>
-              <span><strong>Registrado:</strong> ${escaparHtml(formatearFechaSantiago(u.creado_en))}</span>
-              ${ultimaClave}
-            </div>
-          </div>
-          <button
-            type="button"
-            class="btn-action btn-action-extender"
-            data-reset-user-id="${escaparHtml(u.user_id)}"
-          >
-            Restablecer contraseña
-          </button>
-        </article>
-      `;
-    })
-    .join('');
-}
-
 async function renderizarConfiguracion() {
   const [estadoAdmin, contexto] = await Promise.all([
     obtenerEstadoPasswordAdmin(),
@@ -890,6 +817,47 @@ function renderizarDetalleDrawer() {
     <div class="drawer-meta-item"><span>Tope estricto 48 h</span><strong>${escaparHtml(formatearFechaSantiago(evalPlazo.limiteMaximoEn))}</strong></div>
     <div class="drawer-meta-item"><span>Extensiones aplicadas</span><strong>${Number(ticket.extensiones_count || 0)}</strong></div>
   `;
+
+  const mapaUserCliente = construirMapaUsuarioACliente(estadoPanel.clientes);
+  const clienteVinculado = mapaUserCliente.get(String(ticket.user_id || '').trim().toUpperCase());
+
+  if (dom.drawerTicketClienteInfo) {
+    if (clienteVinculado) {
+      const idCli = clienteVinculado.id || clienteVinculado.codigo;
+      dom.drawerTicketClienteInfo.innerHTML = `
+        <div class="drawer-equipo-card">
+          <div>
+            <strong>🏢 ${escaparHtml(clienteVinculado.codigo)} · ${escaparHtml(clienteVinculado.nombre)}</strong>
+            <span class="table-sub">RUT: ${escaparHtml(clienteVinculado.rut || '—')} · ${escaparHtml(clienteVinculado.tipoServicio)} (${escaparHtml(clienteVinculado.estado)})</span>
+          </div>
+          <button type="button" class="btn-action btn-action-extender" data-abrir-ficha-cliente="${escaparHtml(idCli)}">
+            Ficha 360°
+          </button>
+        </div>
+      `;
+    } else if (estadoPanel.clientes.length) {
+      const opcionesClientes = estadoPanel.clientes
+        .map((c) => {
+          const idCli = c.id || c.codigo;
+          return `<option value="${escaparHtml(idCli)}">${escaparHtml(c.codigo)} · ${escaparHtml(c.nombre)} (${escaparHtml(c.rut)})</option>`;
+        })
+        .join('');
+      dom.drawerTicketClienteInfo.innerHTML = `
+        <span class="field-hint">El solicitante <code>${escaparHtml(ticket.user_id)}</code> aún no está asociado a una empresa del CRM.</span>
+        <div class="drawer-equipo-link-row">
+          <select id="drawer-select-cliente" class="filter-select" aria-label="Asignar solicitante a un cliente">
+            <option value="">— Seleccionar empresa CRM —</option>
+            ${opcionesClientes}
+          </select>
+          <button id="btn-drawer-asignar-cliente" type="button" class="btn-secondary">Asignar a Cliente</button>
+        </div>
+      `;
+    } else {
+      dom.drawerTicketClienteInfo.innerHTML = `
+        <span class="field-hint">El solicitante <code>${escaparHtml(ticket.user_id)}</code> no tiene empresa vinculada y aún no hay clientes creados en CRM.</span>
+      `;
+    }
+  }
 
   const equipoVinculado = ticket.equipoId
     ? estadoPanel.equipos.find((e) => (e.id || e.codigo) === ticket.equipoId || e.codigo === ticket.equipoCodigo)
@@ -1001,7 +969,7 @@ function renderizarTodo() {
   renderizarAlertaVencidos(clasificacion.vencidos24h, ahora);
   renderizarDashboard(metricas);
   renderizarVistaTickets(clasificacion, ahora);
-  renderizarCrmUsuarios();
+  controladorCrm.renderizarCrm();
   controladorErp.renderizarErp();
   renderizarDetalleDrawer();
 }
@@ -1399,6 +1367,9 @@ async function iniciarPanelSoporte() {
   if (typeof estadoPanel.desuscribirEquipos === 'function') {
     estadoPanel.desuscribirEquipos();
   }
+  if (typeof estadoPanel.desuscribirClientes === 'function') {
+    estadoPanel.desuscribirClientes();
+  }
 
   estadoPanel.desuscribirListener = await escucharTodosLosTickets(
     ({ tickets, metadata, modo }) => {
@@ -1416,7 +1387,8 @@ async function iniciarPanelSoporte() {
   estadoPanel.desuscribirUsuarios = await escucharTodosLosUsuarios(
     ({ usuarios }) => {
       estadoPanel.usuarios = usuarios;
-      renderizarCrmUsuarios();
+      controladorCrm.renderizarCrm();
+      renderizarDetalleDrawer();
     },
     (error) => {
       console.error('[Workspace] Error al escuchar usuarios:', error);
@@ -1427,10 +1399,23 @@ async function iniciarPanelSoporte() {
     ({ equipos }) => {
       estadoPanel.equipos = equipos;
       controladorErp.renderizarErp();
+      controladorCrm.renderizarCrm();
       renderizarDetalleDrawer();
     },
     (error) => {
       console.error('[Workspace] Error al escuchar equipos:', error);
+    }
+  );
+
+  estadoPanel.desuscribirClientes = await escucharTodosLosClientes(
+    ({ clientes }) => {
+      estadoPanel.clientes = clientes;
+      controladorCrm.renderizarCrm();
+      controladorErp.renderizarErp();
+      renderizarDetalleDrawer();
+    },
+    (error) => {
+      console.error('[Workspace] Error al escuchar clientes CRM:', error);
     }
   );
 
@@ -1445,6 +1430,7 @@ function bloquearPanelSoporte() {
   estadoPanel.autenticado = false;
   cerrarDrawerDetalle();
   controladorErp.cerrarDrawerEquipo();
+  controladorCrm.cerrarDrawerCrm();
 
   if (typeof estadoPanel.desuscribirListener === 'function') {
     estadoPanel.desuscribirListener();
@@ -1457,6 +1443,10 @@ function bloquearPanelSoporte() {
   if (typeof estadoPanel.desuscribirEquipos === 'function') {
     estadoPanel.desuscribirEquipos();
     estadoPanel.desuscribirEquipos = null;
+  }
+  if (typeof estadoPanel.desuscribirClientes === 'function') {
+    estadoPanel.desuscribirClientes();
+    estadoPanel.desuscribirClientes = null;
   }
   if (estadoPanel.intervaloReloj) {
     clearInterval(estadoPanel.intervaloReloj);
@@ -1515,15 +1505,20 @@ function enlazarEventos() {
       event.preventDefault();
       dom.globalSearch.focus();
       dom.globalSearch.select();
-    } else if (event.key === 'Escape' && !dom.drawerDetalle.classList.contains('oculto')) {
-      cerrarDrawerDetalle();
+    } else if (event.key === 'Escape') {
+      if (controladorCrm.manejarEscape()) return;
+      if (!dom.drawerDetalle.classList.contains('oculto')) {
+        cerrarDrawerDetalle();
+      } else {
+        controladorErp.cerrarDrawerEquipo();
+      }
     }
   });
 
   dom.globalSearch.addEventListener('input', (event) => {
     estadoPanel.busquedaGlobal = event.target.value;
     if (estadoPanel.vistaActual === 'crm') {
-      renderizarCrmUsuarios();
+      controladorCrm.renderizarCrm();
     } else if (estadoPanel.vistaActual === 'erp') {
       controladorErp.renderizarErp();
     } else {
@@ -1653,6 +1648,46 @@ function enlazarEventos() {
   });
   dom.drawerActionButtons.addEventListener('click', manejarClickAccionesTicket);
 
+  dom.drawerTicketClienteInfo?.addEventListener('click', async (event) => {
+    const btnFicha = event.target.closest('[data-abrir-ficha-cliente]');
+    if (btnFicha) {
+      const clienteId = btnFicha.dataset.abrirFichaCliente;
+      cerrarDrawerDetalle();
+      controladorCrm.abrirDrawerCrm(clienteId);
+      return;
+    }
+
+    const btnAsignar = event.target.closest('#btn-drawer-asignar-cliente');
+    if (btnAsignar) {
+      const ticket = estadoPanel.tickets.find((t) => t.ticket_id === estadoPanel.ticketDetalleId);
+      const select = document.getElementById('drawer-select-cliente');
+      if (!ticket || !select || !select.value) {
+        mostrarFeedback(dom.drawerFeedback, 'error', 'Selecciona una empresa para asignar el solicitante.');
+        return;
+      }
+      const cliente = estadoPanel.clientes.find((c) => (c.id || c.codigo) === select.value);
+      if (!cliente) return;
+
+      btnAsignar.disabled = true;
+      try {
+        await vincularUsuarioACliente({
+          cliente,
+          userId: ticket.user_id,
+          clientesExistentes: estadoPanel.clientes
+        });
+        mostrarFeedback(
+          dom.drawerFeedback,
+          'success',
+          `${ticket.user_id} vinculado a ${cliente.nombre} (${cliente.codigo}).`
+        );
+      } catch (error) {
+        mostrarFeedback(dom.drawerFeedback, 'error', error.message || 'No se pudo asignar el cliente.');
+      } finally {
+        btnAsignar.disabled = false;
+      }
+    }
+  });
+
   dom.drawerTicketEquipoInfo.addEventListener('click', async (event) => {
     const btnVerEquipo = event.target.closest('[data-ver-hoja-vida-equipo]');
     if (btnVerEquipo) {
@@ -1746,21 +1781,7 @@ function enlazarEventos() {
     }
   });
 
-  // CRM / Usuarios
-  dom.buscarUsuarioNombre.addEventListener('input', (event) => {
-    estadoPanel.busquedaUsuarioNombre = event.target.value;
-    renderizarCrmUsuarios();
-  });
-  dom.buscarUsuarioArea.addEventListener('input', (event) => {
-    estadoPanel.busquedaUsuarioArea = event.target.value;
-    renderizarCrmUsuarios();
-  });
-  dom.listaUsuarios.addEventListener('click', (event) => {
-    const btn = event.target.closest('[data-reset-user-id]');
-    if (!btn) return;
-    const usuario = estadoPanel.usuarios.find((u) => u.user_id === btn.dataset.resetUserId);
-    if (usuario) abrirModalClaveUsuario(usuario);
-  });
+  // CRM / Clientes y Solicitantes delegados en controladorCrm
 
   // Configuración: Plantillas
   dom.formNuevaPlantilla.addEventListener('submit', (event) => {
@@ -1860,6 +1881,7 @@ function enlazarEventos() {
   window.addEventListener('online', actualizarIndicadorConexion);
   window.addEventListener('offline', actualizarIndicadorConexion);
 
+  controladorCrm.enlazarEventosCrm();
   controladorErp.enlazarEventosErp();
 }
 

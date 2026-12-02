@@ -15,6 +15,7 @@ export const COLECCIONES = Object.freeze({
   TICKETS: 'tickets',
   CONFIGURACION: 'configuracion',
   EQUIPOS: 'equipos',
+  CLIENTES: 'clientes',
   ...COLECCIONES_BASE
 });
 

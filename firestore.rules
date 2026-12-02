@@ -38,6 +38,20 @@ rules_version = '2';
 //   - creadoEn: timestamp (immutable)
 //   - actualizadoEn: timestamp
 //
+// Collection: clientes/{clienteId}
+//   - id: string (optional, 1..30, immutable if present)
+//   - codigo: string (^CLI-[0-9]{4,}$, 1..30, immutable)
+//   - nombre: string (1..160)
+//   - rut: string (9..15, ^[0-9]{1,2}\.[0-9]{3}\.[0-9]{3}-[0-9K]$)
+//   - tipoServicio: string ('Contrato Mensual' | 'Proyecto / Garantía 30d' | 'Por Evento' | 'Interno')
+//   - estado: string ('Activo' | 'En Garantía' | 'Suspendido')
+//   - contactoPrincipal: map { nombre (1..120), cargo (0..120), telefono (0..120), email (0..160) }
+//   - ubicacion: map { ciudad (0..120), direccion (0..240), referenciaTerreno (0..300) }
+//   - usuariosVinculados: list (<= 200 códigos USR-XXXXXX)
+//   - bitacora: list (<= 500 entradas { fecha, autor, tipo, texto })
+//   - creadoEn: timestamp (immutable)
+//   - actualizadoEn: timestamp
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -132,6 +146,107 @@ service cloud.firestore {
         && data.actualizadoEn is timestamp;
     }
 
+    function esCodigoClienteValido(codigo) {
+      return esTextoNoVacio(codigo, 30)
+        && codigo.matches('^CLI-[0-9]{4,}$');
+    }
+
+    function esRutChilenoValido(rut) {
+      return esTextoNoVacio(rut, 15)
+        && rut.size() >= 9
+        && rut.matches('^[0-9]{1,2}\\.[0-9]{3}\\.[0-9]{3}-[0-9K]$');
+    }
+
+    function esTipoServicioClienteValido(tipoServicio) {
+      return tipoServicio in [
+        'Contrato Mensual',
+        'Proyecto / Garantía 30d',
+        'Por Evento',
+        'Interno'
+      ];
+    }
+
+    function esEstadoClienteValido(estado) {
+      return estado in ['Activo', 'En Garantía', 'Suspendido'];
+    }
+
+    function esContactoClienteValido(contacto) {
+      return contacto is map
+        && contacto.keys().hasAll(['nombre', 'cargo', 'telefono', 'email'])
+        && contacto.keys().hasOnly(['nombre', 'cargo', 'telefono', 'email'])
+        && esTextoNoVacio(contacto.nombre, 120)
+        && contacto.cargo is string && contacto.cargo.size() <= 120
+        && contacto.telefono is string && contacto.telefono.size() <= 120
+        && contacto.email is string && contacto.email.size() <= 160;
+    }
+
+    function esUbicacionClienteValida(ubicacion) {
+      return ubicacion is map
+        && ubicacion.keys().hasAll(['ciudad', 'direccion', 'referenciaTerreno'])
+        && ubicacion.keys().hasOnly(['ciudad', 'direccion', 'referenciaTerreno'])
+        && ubicacion.ciudad is string && ubicacion.ciudad.size() <= 120
+        && ubicacion.direccion is string && ubicacion.direccion.size() <= 240
+        && ubicacion.referenciaTerreno is string && ubicacion.referenciaTerreno.size() <= 300;
+    }
+
+    function esEntradaBitacoraValida(entrada) {
+      return entrada is map
+        && entrada.keys().hasAll(['fecha', 'autor', 'tipo', 'texto'])
+        && entrada.keys().hasOnly(['fecha', 'autor', 'tipo', 'texto'])
+        && (entrada.fecha is timestamp || esTextoNoVacio(entrada.fecha, 60))
+        && esTextoNoVacio(entrada.autor, 120)
+        && esTextoNoVacio(entrada.tipo, 80)
+        && esTextoNoVacio(entrada.texto, 2000);
+    }
+
+    function esClienteValido(data) {
+      return data.keys().hasAll([
+          'codigo',
+          'nombre',
+          'rut',
+          'tipoServicio',
+          'estado',
+          'contactoPrincipal',
+          'ubicacion',
+          'usuariosVinculados',
+          'bitacora',
+          'creadoEn',
+          'actualizadoEn'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'codigo',
+          'nombre',
+          'rut',
+          'tipoServicio',
+          'estado',
+          'contactoPrincipal',
+          'ubicacion',
+          'usuariosVinculados',
+          'bitacora',
+          'creadoEn',
+          'actualizadoEn'
+        ])
+        && (!('id' in data) || esTextoNoVacio(data.id, 30))
+        && esCodigoClienteValido(data.codigo)
+        && esTextoNoVacio(data.nombre, 160)
+        && esRutChilenoValido(data.rut)
+        && esTipoServicioClienteValido(data.tipoServicio)
+        && esEstadoClienteValido(data.estado)
+        && esContactoClienteValido(data.contactoPrincipal)
+        && esUbicacionClienteValida(data.ubicacion)
+        && data.usuariosVinculados is list
+        && data.usuariosVinculados.size() <= 200
+        && (data.usuariosVinculados.size() == 0 || esCodigoUsuarioValido(data.usuariosVinculados[0]))
+        && (data.usuariosVinculados.size() == 0 || esCodigoUsuarioValido(data.usuariosVinculados[data.usuariosVinculados.size() - 1]))
+        && data.bitacora is list
+        && data.bitacora.size() <= 500
+        && (data.bitacora.size() == 0 || esEntradaBitacoraValida(data.bitacora[0]))
+        && (data.bitacora.size() == 0 || esEntradaBitacoraValida(data.bitacora[data.bitacora.size() - 1]))
+        && data.creadoEn is timestamp
+        && data.actualizadoEn is timestamp;
+    }
+
     // Colección de perfiles locales registrados en primer uso
     match /usuarios/{userId} {
       allow read: if true;
@@ -213,6 +328,24 @@ service cloud.firestore {
 
       allow update: if esEquipoValido(request.resource.data)
         // Campos inmutables del equipo original
+        && request.resource.data.codigo == resource.data.codigo
+        && request.resource.data.creadoEn == resource.data.creadoEn
+        && (
+          ('id' in resource.data && request.resource.data.id == resource.data.id)
+          || (!('id' in resource.data) && !('id' in request.resource.data))
+        );
+
+      allow delete: if false;
+    }
+
+    // Colección de clientes (CRM) con validación estricta de RUT, contacto, ubicación y bitácora
+    match /clientes/{clienteId} {
+      allow read: if true;
+
+      allow create: if esClienteValido(request.resource.data);
+
+      allow update: if esClienteValido(request.resource.data)
+        // Campos inmutables del cliente original
         && request.resource.data.codigo == resource.data.codigo
         && request.resource.data.creadoEn == resource.data.creadoEn
         && (

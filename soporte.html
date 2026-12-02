@@ -295,48 +295,114 @@
           <div id="tickets-kanban-wrap" class="kanban-board oculto" style="margin-top: 14px;"></div>
         </section>
 
-        <!-- Vista 3: Clientes (CRM) - Fase 2 Preview + Directorio operativo -->
+        <!-- Vista 3: Clientes (CRM) -->
         <section id="vista-crm" class="panel-vista oculto" aria-label="Clientes CRM">
-          <div class="phase-banner">
-            <div>
-              <span class="phase-banner-badge">Módulo CRM · Próximamente en Fase 2</span>
-              <h3>Clientes y Cuentas Corporativas</h3>
-              <p>
-                En Fase 2 se incorporará ficha 360° de cuentas, contratos SLA personalizados, contactos múltiples y trazabilidad comercial.
-                Por ahora ya puedes gestionar el directorio activo de solicitantes y restablecer sus claves.
-              </p>
-            </div>
+          <div class="crm-subtabs" role="tablist" aria-label="Vistas de Clientes y Solicitantes">
+            <button id="btn-crm-subtab-empresas" type="button" class="crm-subtab-btn activo" role="tab">
+              Empresas / Clientes (CRM)
+            </button>
+            <button id="btn-crm-subtab-solicitantes" type="button" class="crm-subtab-btn" role="tab">
+              Solicitantes (USR-XXXXXX)
+            </button>
           </div>
 
-          <div id="crm-resumen-grid" class="metrics-grid" style="margin-top: 16px;"></div>
+          <!-- Sub-vista 1: Empresas / Clientes CRM -->
+          <div id="crm-panel-empresas">
+            <div id="crm-resumen-grid" class="erp-kpis-grid"></div>
 
-          <div class="panel" style="margin-top: 16px;">
-            <div class="panel-header">
-              <div>
-                <h3 class="panel-title">Directorio de Clientes y Solicitantes</h3>
-                <p class="panel-subtitle">Busca por nombre, código USR-XXXXXX o área para gestionar credenciales.</p>
+            <div class="tickets-toolbar-card" style="margin-top: 14px;">
+              <div class="tickets-toolbar-top">
+                <div style="flex: 1 1 260px; min-width: 220px;">
+                  <input
+                    id="crm-buscar"
+                    class="search-input"
+                    type="search"
+                    placeholder="Buscar por empresa, RUT, ciudad o código USR-XXXXXX..."
+                    aria-label="Buscar clientes CRM"
+                  >
+                </div>
+                <div class="tickets-toolbar-filters">
+                  <button id="btn-crm-nuevo-cliente" type="button" class="btn-primary">
+                    + Nuevo Cliente
+                  </button>
+                  <button id="btn-crm-export-csv" type="button" class="btn-secondary">
+                    Exportar Clientes CSV
+                  </button>
+                </div>
+              </div>
+
+              <div class="tickets-toolbar-filters">
+                <select id="crm-filtro-servicio" class="filter-select" aria-label="Filtrar por tipo de servicio">
+                  <option value="todos">Servicio: Todos</option>
+                  <option value="Contrato Mensual">Contrato Mensual</option>
+                  <option value="Proyecto / Garantía 30d">Proyecto / Garantía 30d</option>
+                  <option value="Por Evento">Por Evento</option>
+                  <option value="Interno">Interno</option>
+                </select>
+
+                <select id="crm-filtro-estado" class="filter-select" aria-label="Filtrar por estado de cliente">
+                  <option value="todos">Estado: Todos</option>
+                  <option value="Activo">Activo</option>
+                  <option value="En Garantía">En Garantía</option>
+                  <option value="Suspendido">Suspendido</option>
+                </select>
+
+                <span id="crm-resultados-count" class="field-hint" style="margin-left: auto;">0 cliente(s)</span>
               </div>
             </div>
 
-            <div class="toolbar-usuarios">
-              <input
-                id="usuarios-buscar-nombre"
-                class="search-input"
-                type="search"
-                placeholder="Buscar por Nombre y Apellido o código USR-XXXXXX..."
-                aria-label="Buscar usuario por nombre o código"
-              >
-              <input
-                id="usuarios-buscar-area"
-                class="search-input"
-                type="search"
-                placeholder="Filtrar por Área de trabajo..."
-                aria-label="Filtrar usuario por área de trabajo"
-              >
-            </div>
+            <div id="crm-feedback" class="feedback oculto" style="margin-top: 12px;" role="status"></div>
 
-            <div id="usuarios-feedback" class="feedback oculto" style="margin-bottom: 14px;" role="status"></div>
-            <div id="lista-usuarios-soporte" class="ticket-list"></div>
+            <div class="tickets-table-card" style="margin-top: 14px;">
+              <div class="table-scroll">
+                <table class="saas-table">
+                  <thead>
+                    <tr>
+                      <th>Cliente / RUT</th>
+                      <th>Servicio / Estado</th>
+                      <th>Ubicación</th>
+                      <th>Contactos (USR)</th>
+                      <th>Equipos</th>
+                      <th>Tickets</th>
+                      <th>Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody id="crm-tabla-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Sub-vista 2: Directorio de Solicitantes (USR-XXXXXX) y contraseñas -->
+          <div id="crm-panel-solicitantes" class="oculto">
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3 class="panel-title">Directorio de Solicitantes (USR-XXXXXX)</h3>
+                  <p class="panel-subtitle">Consulta la empresa vinculada o restablece contraseñas de usuarios.</p>
+                </div>
+              </div>
+
+              <div class="toolbar-usuarios">
+                <input
+                  id="usuarios-buscar-nombre"
+                  class="search-input"
+                  type="search"
+                  placeholder="Buscar por Nombre y Apellido o código USR-XXXXXX..."
+                  aria-label="Buscar usuario por nombre o código"
+                >
+                <input
+                  id="usuarios-buscar-area"
+                  class="search-input"
+                  type="search"
+                  placeholder="Filtrar por Área de trabajo..."
+                  aria-label="Filtrar usuario por área de trabajo"
+                >
+              </div>
+
+              <div id="usuarios-feedback" class="feedback oculto" style="margin-bottom: 14px;" role="status"></div>
+              <div id="lista-usuarios-soporte" class="ticket-list"></div>
+            </div>
           </div>
         </section>
 
@@ -489,6 +555,16 @@
         <div class="drawer-section">
           <h4>Datos y SLA</h4>
           <div id="drawer-ticket-meta" class="drawer-meta-grid"></div>
+        </div>
+
+        <div class="drawer-section">
+          <h4>Empresa / Cliente (CRM)</h4>
+          <div id="drawer-ticket-cliente-info" class="drawer-equipo-box"></div>
+        </div>
+
+        <div class="drawer-section">
+          <h4>Empresa / Cliente (CRM)</h4>
+          <div id="drawer-ticket-cliente-info" class="drawer-equipo-box"></div>
         </div>
 
         <div class="drawer-section">
@@ -880,6 +956,168 @@
         <div class="modal-actions">
           <button id="btn-cancelar-modal-devolver" type="button" class="btn-secondary">Cancelar</button>
           <button id="btn-confirmar-modal-devolver" type="submit" class="btn-primary">Confirmar Devolución</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Drawer Lateral: Ficha 360° del Cliente (4 Pestañas) -->
+  <div id="drawer-cliente-360" class="drawer-backdrop oculto" role="dialog" aria-modal="true" aria-labelledby="drawer-cliente-titulo">
+    <div class="drawer-panel">
+      <div class="drawer-header">
+        <div>
+          <span id="drawer-cliente-codigo" class="equipment-code-pill">CLI-0001</span>
+          <h3 id="drawer-cliente-titulo" style="margin: 6px 0 6px; font-size: 1.08rem;">Ficha 360° del Cliente</h3>
+          <div id="drawer-cliente-badges" class="ticket-badges"></div>
+        </div>
+        <button id="btn-cerrar-drawer-cliente" type="button" class="btn-close" aria-label="Cerrar ficha 360">×</button>
+      </div>
+
+      <div id="crm-360-tabs" class="drawer-tabs" role="tablist" aria-label="Secciones de Ficha 360">
+        <button type="button" class="drawer-tab-btn activo" data-crm-360-tab="resumen">Resumen y Contacto</button>
+        <button type="button" class="drawer-tab-btn" data-crm-360-tab="equipos">Equipos Asociados</button>
+        <button type="button" class="drawer-tab-btn" data-crm-360-tab="tickets">Historial de Tickets</button>
+        <button type="button" class="drawer-tab-btn" data-crm-360-tab="bitacora">Bitácora Comercial / Terreno</button>
+      </div>
+
+      <div id="drawer-cliente-feedback" class="feedback oculto" style="margin: 12px 22px 0;" role="status"></div>
+      <div id="drawer-cliente-body" class="drawer-body"></div>
+    </div>
+  </div>
+
+  <!-- Modal: Creación / Edición de Cliente (CRM) -->
+  <div id="modal-cliente-form" class="modal-backdrop oculto" role="dialog" aria-modal="true" aria-labelledby="modal-cliente-form-titulo">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-header">
+        <h3 id="modal-cliente-form-titulo">Registrar Nuevo Cliente</h3>
+        <button id="btn-cerrar-modal-cliente" type="button" class="btn-close" aria-label="Cerrar">×</button>
+      </div>
+
+      <form id="form-modal-cliente" class="form-stack" novalidate>
+        <div class="drawer-meta-grid">
+          <div class="field">
+            <label for="cli-nombre">Razón Social / Nombre de Empresa</label>
+            <input id="cli-nombre" type="text" maxlength="160" placeholder="Ej. Constructora Los Andes SpA" required>
+          </div>
+          <div class="field">
+            <label for="cli-rut">RUT (Formato chileno)</label>
+            <input id="cli-rut" type="text" maxlength="20" placeholder="Ej. 76.123.456-K" required>
+            <span id="cli-rut-hint" class="field-hint">Formato chileno: XX.XXX.XXX-X</span>
+          </div>
+        </div>
+
+        <div class="drawer-meta-grid">
+          <div class="field">
+            <label for="cli-tipo-servicio">Tipo de Servicio</label>
+            <select id="cli-tipo-servicio" required>
+              <option value="Contrato Mensual">Contrato Mensual</option>
+              <option value="Proyecto / Garantía 30d">Proyecto / Garantía 30d</option>
+              <option value="Por Evento">Por Evento</option>
+              <option value="Interno">Interno</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="cli-estado">Estado</label>
+            <select id="cli-estado" required>
+              <option value="Activo">Activo</option>
+              <option value="En Garantía">En Garantía</option>
+              <option value="Suspendido">Suspendido</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="drawer-meta-grid">
+          <div class="field">
+            <label for="cli-contacto-nombre">Contacto Principal</label>
+            <input id="cli-contacto-nombre" type="text" maxlength="120" placeholder="Ej. Rodrigo Morales" required>
+          </div>
+          <div class="field">
+            <label for="cli-contacto-cargo">Cargo</label>
+            <input id="cli-contacto-cargo" type="text" maxlength="120" placeholder="Ej. Jefe de Operaciones">
+          </div>
+        </div>
+
+        <div class="drawer-meta-grid">
+          <div class="field">
+            <label for="cli-contacto-telefono">Teléfono</label>
+            <input id="cli-contacto-telefono" type="text" maxlength="60" placeholder="Ej. +56 9 8765 4321">
+          </div>
+          <div class="field">
+            <label for="cli-contacto-email">Correo electrónico</label>
+            <input id="cli-contacto-email" type="text" maxlength="160" placeholder="Ej. operaciones@empresa.cl">
+          </div>
+        </div>
+
+        <div class="drawer-meta-grid">
+          <div class="field">
+            <label for="cli-ciudad">Ciudad / Comuna</label>
+            <input id="cli-ciudad" type="text" maxlength="120" placeholder="Ej. Santiago, Providencia">
+          </div>
+          <div class="field">
+            <label for="cli-direccion">Dirección</label>
+            <input id="cli-direccion" type="text" maxlength="200" placeholder="Ej. Av. Apoquindo 4500, Of. 802">
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="cli-referencia">Referencia de acceso / terreno</label>
+          <input id="cli-referencia" type="text" maxlength="240" placeholder="Ej. Ingreso por portón norte, preguntar por recepción">
+        </div>
+
+        <div class="field">
+          <span class="field-label">Usuarios USR-XXXXXX vinculados a esta empresa</span>
+          <div id="cli-usuarios-checklist" class="crm-users-checklist"></div>
+        </div>
+
+        <div id="modal-cliente-feedback" class="feedback oculto" role="alert"></div>
+        <div class="modal-actions">
+          <button id="btn-cancelar-modal-cliente" type="button" class="btn-secondary">Cancelar</button>
+          <button id="btn-confirmar-modal-cliente" type="submit" class="btn-primary">Guardar Cliente</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Crear Ticket para Cliente desde Ficha 360 -->
+  <div id="modal-ticket-cliente" class="modal-backdrop oculto" role="dialog" aria-modal="true" aria-labelledby="modal-ticket-cliente-titulo">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="modal-ticket-cliente-titulo">Crear Ticket para Cliente</h3>
+        <button id="btn-cerrar-modal-ticket-cliente" type="button" class="btn-close" aria-label="Cerrar">×</button>
+      </div>
+      <div id="modal-ticket-cliente-info" class="modal-ticket-info"></div>
+
+      <form id="form-modal-ticket-cliente" class="form-stack" novalidate>
+        <div class="field">
+          <label for="tck-cli-usuario">Contacto solicitante (USR-XXXXXX)</label>
+          <select id="tck-cli-usuario" required></select>
+        </div>
+        <div class="field">
+          <label for="tck-cli-equipo">Equipo afectado (opcional)</label>
+          <select id="tck-cli-equipo"></select>
+        </div>
+        <div class="field">
+          <label for="tck-cli-prioridad">Prioridad</label>
+          <select id="tck-cli-prioridad">
+            <option value="baja">Baja</option>
+            <option value="normal" selected>Media</option>
+            <option value="alta">Alta</option>
+            <option value="urgente">Urgente</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="tck-cli-titulo">Asunto</label>
+          <input id="tck-cli-titulo" type="text" maxlength="200" placeholder="Resumen de la incidencia o requerimiento" required>
+        </div>
+        <div class="field">
+          <label for="tck-cli-desc">Descripción</label>
+          <textarea id="tck-cli-desc" rows="3" maxlength="4000" placeholder="Detalle técnico o solicitud del cliente..." required></textarea>
+        </div>
+
+        <div id="modal-ticket-cliente-feedback" class="feedback oculto" role="alert"></div>
+        <div class="modal-actions">
+          <button id="btn-cancelar-modal-ticket-cliente" type="button" class="btn-secondary">Cancelar</button>
+          <button id="btn-confirmar-ticket-cliente" type="submit" class="btn-primary">Crear Ticket</button>
         </div>
       </form>
     </div>
