@@ -126,6 +126,28 @@
         <button id="btn-login" type="submit" class="btn-primary">
           Ingresar a mis tickets
         </button>
+
+        <div style="text-align: center;">
+          <button id="btn-toggle-recuperar-usr" type="button" class="auth-link-btn">
+            ¿Olvidaste tu código USR?
+          </button>
+        </div>
+
+        <div id="panel-recuperar-usr" class="auth-recover-box oculto">
+          <span class="field-label">Recuperar mi código USR-XXXXXX</span>
+          <div class="field">
+            <label for="rec-nombre">Nombre y Apellido registrado</label>
+            <input id="rec-nombre" type="text" maxlength="120" placeholder="Ej. Camila Rojas">
+          </div>
+          <div class="field">
+            <label for="rec-area">Área de trabajo registrada</label>
+            <input id="rec-area" type="text" maxlength="120" placeholder="Ej. Operaciones">
+          </div>
+          <div id="recuperar-feedback" class="feedback oculto" role="status"></div>
+          <button id="btn-recuperar-usr" type="button" class="btn-secondary">
+            Buscar mi código USR
+          </button>
+        </div>
       </form>
     </div>
   </section>
@@ -169,6 +191,11 @@
     <div id="banner-config" class="banner-config oculto" role="status">
       <strong>Modo local temporal:</strong>
       <span id="banner-config-texto"></span>
+    </div>
+
+    <div id="banner-cuenta-suspendida" class="banner-config oculto" style="background: #fef2f2; border-color: #fca5a5; color: #991b1b;" role="alert">
+      <strong>Cuenta suspendida:</strong>
+      <span>Tu código USR-XXXXXX ha sido deshabilitado por Administración y no puede crear nuevos tickets.</span>
     </div>
 
     <main class="main-grid">
@@ -270,6 +297,15 @@
             </div>
           </div>
 
+          <div class="portal-search-row">
+            <input
+              id="historial-buscar"
+              class="portal-search-input"
+              type="search"
+              placeholder="Buscar en Mis Tickets por asunto o código..."
+              aria-label="Buscar en mis tickets"
+            >
+          </div>
           <div id="historial-filtros" class="filter-tabs" aria-label="Filtrar historial por estado"></div>
           <div id="historial-lista" class="ticket-list" aria-live="polite"></div>
         </section>

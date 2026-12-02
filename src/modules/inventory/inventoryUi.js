@@ -18,7 +18,8 @@ import {
   asignarEquipo,
   devolverEquipoABodega,
   editarEquipo,
-  registrarEquipo
+  registrarEquipo,
+  registrarMantenimientoPreventivo
 } from './inventoryService.js';
 
 const CLASE_ESTADO_EQUIPO = Object.freeze({
@@ -69,6 +70,10 @@ export function crearControladorInventario({
     erpDom.drawerMeta = document.getElementById('drawer-equipo-meta');
     erpDom.drawerNotas = document.getElementById('drawer-equipo-notas');
     erpDom.drawerAcciones = document.getElementById('drawer-equipo-acciones');
+    erpDom.formMantencion = document.getElementById('form-equipo-mantencion');
+    erpDom.inputMantencionObs = document.getElementById('equipo-mantencion-obs');
+    erpDom.feedbackMantencion = document.getElementById('equipo-mantencion-feedback');
+    erpDom.btnMantencion = document.getElementById('btn-equipo-mantencion');
     erpDom.drawerTimeline = document.getElementById('drawer-equipo-timeline');
 
     // Modal Alta/Edición
@@ -225,6 +230,9 @@ export function crearControladorInventario({
           const totalTickets = Number(conteoTickets[idEq] || conteoTickets[eq.codigo] || 0);
           const esDeBaja = eq.estado === ESTADOS_EQUIPO.DE_BAJA;
           const estaAsignado = Boolean(eq.asignadoA?.codigoUsuario);
+          const alertaRenovacion = totalTickets > 3
+            ? '<span class="badge badge-equipo-critico" title="Más de 3 tickets históricos: candidato a renovación">⚠ Crítico (&gt;3 tck · Renovar)</span>'
+            : '';
 
           return `
             <tr data-open-equipo="${escaparHtml(idEq)}">
@@ -236,7 +244,10 @@ export function crearControladorInventario({
               <td><code>${escaparHtml(eq.numeroSerie || '—')}</code></td>
               <td><span class="badge ${badgeClass}">${escaparHtml(eq.estado)}</span></td>
               <td>${asignado}</td>
-              <td><strong>${totalTickets}</strong></td>
+              <td>
+                <strong>${totalTickets}</strong>
+                ${alertaRenovacion ? `<span class="table-sub">${alertaRenovacion}</span>` : ''}
+              </td>
               <td>
                 <div class="table-actions-cell">
                   <button type="button" class="btn-action" data-open-equipo="${escaparHtml(idEq)}">Hoja de Vida</button>
@@ -272,12 +283,15 @@ export function crearControladorInventario({
     const badgeClass = CLASE_ESTADO_EQUIPO[equipo.estado] || 'badge-etapa-nulo';
     const ticketsAsociados = tickets.filter((t) => t?.equipoId === idEq || t?.equipoCodigo === equipo.codigo);
 
+    const esCriticoRenovacion = ticketsAsociados.length > 3;
+
     erpDom.drawerCodigo.textContent = equipo.codigo;
     erpDom.drawerTitulo.textContent = `${equipo.marca} ${equipo.modelo}`;
     erpDom.drawerBadges.innerHTML = `
       <span class="badge badge-etapa-abierto">${escaparHtml(equipo.categoria)}</span>
       <span class="badge ${badgeClass}">${escaparHtml(equipo.estado)}</span>
       <span class="badge badge-equipo">${ticketsAsociados.length} ticket(s)</span>
+      ${esCriticoRenovacion ? '<span class="badge badge-equipo-critico">⚠ Crítico (&gt;3 tickets · Candidato a renovación)</span>' : ''}
     `;
 
     const asignacionTxt = equipo.asignadoA?.codigoUsuario
@@ -345,6 +359,12 @@ export function crearControladorInventario({
       onCambiarAVistaErp();
     }
     erpEstado.equipoDetalleId = equipo.id || equipo.codigo;
+    if (erpDom.feedbackMantencion) {
+      mostrarFeedback(erpDom.feedbackMantencion, '', '');
+    }
+    if (erpDom.inputMantencionObs) {
+      erpDom.inputMantencionObs.value = '';
+    }
     erpDom.drawer.classList.remove('oculto');
     renderizarDrawerEquipo();
   }
@@ -519,6 +539,31 @@ export function crearControladorInventario({
       cerrarDrawerEquipo();
       if (typeof onAbrirTicket === 'function') {
         onAbrirTicket(ticketId);
+      }
+    });
+
+    // Submit Mantenimiento Preventivo desde Hoja de Vida
+    erpDom.formMantencion?.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      mostrarFeedback(erpDom.feedbackMantencion, '', '');
+      const { equipos } = getState();
+      const equipo = equipos.find((e) => (e.id || e.codigo) === erpEstado.equipoDetalleId);
+      if (!equipo) return;
+
+      erpDom.btnMantencion.disabled = true;
+      erpDom.btnMantencion.textContent = 'Registrando...';
+      try {
+        await registrarMantenimientoPreventivo({
+          equipo,
+          observacion: erpDom.inputMantencionObs.value
+        });
+        erpDom.inputMantencionObs.value = '';
+        mostrarFeedback(erpDom.feedbackMantencion, 'success', 'Mantenimiento preventivo registrado en la hoja de vida.');
+      } catch (err) {
+        mostrarFeedback(erpDom.feedbackMantencion, 'error', err.message || 'No se pudo registrar el mantenimiento.');
+      } finally {
+        erpDom.btnMantencion.disabled = false;
+        erpDom.btnMantencion.textContent = 'Registrar Mantenimiento Preventivo';
       }
     });
 

@@ -25,7 +25,9 @@ import {
   calcularExtensionPlazo,
   esCodigoUsuarioValido,
   normalizarFechaOpcional,
-  obtenerEtapaOperativaTicket
+  obtenerEtapaOperativaTicket,
+  puedeReabrirTicketUsuario,
+  validarCalificacionCsat
 } from './ticketRules.js';
 
 const CLAVE_TICKETS_LOCAL_DB = 'sistema_tickets_local_tickets_v1';
@@ -151,6 +153,9 @@ export async function crearTicket({
   equipoResumen = null
 }) {
   const ahora = new Date();
+  if (usuario?.deshabilitado) {
+    throw new Error('Tu cuenta se encuentra suspendida. No puedes crear nuevos tickets.');
+  }
   const contexto = await obtenerContextoDatos();
 
   if (contexto.modo === 'firebase') {
@@ -625,6 +630,125 @@ export async function asignarTecnicoATicket({ ticket, tecnicoNombre }, ahora = n
   }
   if (!normalizarFechaOpcional(ticket.primera_respuesta_en) && nombreLimpio) {
     cambios.primera_respuesta_en = ahora;
+  }
+
+  return aplicarActualizacionTicket(ticket.ticket_id, cambios, serializarFechasISO);
+}
+
+/**
+ * Permite al usuario agregar un comentario o aclaración desde el Portal de Clientes.
+ */
+export async function agregarComentarioUsuario({ ticket, comentario, autor }, ahora = new Date()) {
+  if (!ticket?.ticket_id) {
+    throw new Error('Ticket inválido.');
+  }
+  if (ticket.estado !== ESTADOS_TICKET.PENDIENTE) {
+    throw new Error('Solo puedes agregar comentarios en tickets activos.');
+  }
+  const texto = typeof comentario === 'string' ? comentario.trim() : '';
+  if (!texto) {
+    throw new Error('Escribe un comentario antes de enviar.');
+  }
+
+  const etapaActual = obtenerEtapaOperativaTicket(ticket);
+  const venceActual = normalizarFechaOpcional(ticket.vence_en);
+  const autorFinal = String(autor || ticket.nombre_apellido || 'Cliente').trim();
+
+  const cambios = {
+    estado: ticket.estado,
+    etapa_operativa: etapaActual,
+    actualizado_en: ahora,
+    historial_eventos: anexarEventoHistorial(ticket, {
+      tipo: 'comentario_usuario',
+      etapa: etapaActual,
+      autor: autorFinal,
+      detalle: texto,
+      fecha: ahora.toISOString()
+    })
+  };
+  if (venceActual) {
+    cambios.vence_en = venceActual;
+  }
+
+  return aplicarActualizacionTicket(ticket.ticket_id, cambios, serializarFechasISO);
+}
+
+/**
+ * Guarda la calificación CSAT (1 a 5 estrellas) del cliente en un ticket resuelto.
+ */
+export async function calificarTicketCsat({ ticket, puntuacion, comentario = '' }, ahora = new Date()) {
+  if (!ticket?.ticket_id) {
+    throw new Error('Ticket inválido.');
+  }
+  if (ticket.estado !== ESTADOS_TICKET.RESUELTO) {
+    throw new Error('Solo se pueden calificar tickets resueltos.');
+  }
+  const val = validarCalificacionCsat({ puntuacion, comentario });
+  if (!val.valido || !val.datosLimpios) {
+    throw new Error(val.errores.join(' '));
+  }
+
+  const venceActual = normalizarFechaOpcional(ticket.vence_en);
+  const detalle = val.datosLimpios.comentario
+    ? `Encuesta CSAT: ${val.datosLimpios.puntuacion}/5 ★ · "${val.datosLimpios.comentario}"`
+    : `Encuesta CSAT: ${val.datosLimpios.puntuacion}/5 ★`;
+
+  const cambios = {
+    estado: ticket.estado,
+    csatPuntuacion: val.datosLimpios.puntuacion,
+    csatComentario: val.datosLimpios.comentario || null,
+    csatFecha: ahora,
+    actualizado_en: ahora,
+    historial_eventos: anexarEventoHistorial(ticket, {
+      tipo: 'csat',
+      etapa: ETAPAS_KANBAN.RESUELTO,
+      autor: ticket.nombre_apellido || 'Cliente',
+      detalle,
+      fecha: ahora.toISOString()
+    })
+  };
+  if (venceActual) {
+    cambios.vence_en = venceActual;
+  }
+
+  return aplicarActualizacionTicket(ticket.ticket_id, cambios, serializarFechasISO);
+}
+
+/**
+ * Permite al usuario reabrir un ticket resuelto dentro de las primeras 48 h con motivo obligatorio.
+ */
+export async function reabrirTicketUsuario({ ticket, motivo, autor }, ahora = new Date()) {
+  if (!ticket?.ticket_id) {
+    throw new Error('Ticket inválido.');
+  }
+  if (!puedeReabrirTicketUsuario(ticket, ahora)) {
+    throw new Error('El plazo de 48 h para reabrir este ticket ya venció o el ticket no está resuelto.');
+  }
+  const motivoLimpio = typeof motivo === 'string' ? motivo.trim() : '';
+  if (!motivoLimpio) {
+    throw new Error('Indica el motivo por el cual necesitas reabrir el ticket.');
+  }
+
+  const venceActual = normalizarFechaOpcional(ticket.vence_en);
+  const autorFinal = String(autor || ticket.nombre_apellido || 'Cliente').trim();
+
+  const cambios = {
+    estado: ESTADOS_TICKET.PENDIENTE,
+    etapa_operativa: ETAPAS_KANBAN.ABIERTO,
+    resuelto_en: null,
+    reabierto_en: ahora,
+    nota_resolucion: `Reabierto por cliente: ${motivoLimpio}`,
+    actualizado_en: ahora,
+    historial_eventos: anexarEventoHistorial(ticket, {
+      tipo: 'reapertura',
+      etapa: ETAPAS_KANBAN.ABIERTO,
+      autor: autorFinal,
+      detalle: `Ticket reabierto por cliente: ${motivoLimpio}`,
+      fecha: ahora.toISOString()
+    })
+  };
+  if (venceActual) {
+    cambios.vence_en = venceActual;
   }
 
   return aplicarActualizacionTicket(ticket.ticket_id, cambios, serializarFechasISO);

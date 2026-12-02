@@ -9,6 +9,24 @@
 
 import { obtenerContextoDatos } from '../core/firebaseClient.js';
 import {
+  PERMISOS_SISTEMA,
+  ROLES_DEFECTO,
+  crearMapaPermisos,
+  crearSesionSuperAdmin,
+  generarCodigoRol,
+  obtenerResumenModulosRol,
+  puedeAccederVista,
+  tienePermiso,
+  validarDatosRol
+} from '../core/rolesRules.js';
+import {
+  autenticarPerfilWorkspace,
+  crearCredencialRol,
+  escucharRoles,
+  guardarRoles,
+  obtenerRolesDisponibles
+} from '../core/rolesService.js';
+import {
   EQUIPO_TECNICO_DEFECTO,
   ESTADOS_TECNICO,
   calcularAlertasEnVivo,
@@ -24,10 +42,11 @@ import {
 } from '../core/opsAdminService.js';
 import {
   actualizarPasswordUsuarioPorAdmin,
+  cambiarEstadoUsuarioPorAdmin,
+  eliminarUsuarioPorAdmin,
   escucharTodosLosUsuarios,
   guardarPasswordAdmin,
-  obtenerEstadoPasswordAdmin,
-  verificarPasswordAdmin
+  obtenerEstadoPasswordAdmin
 } from '../core/userService.js';
 import { construirMapaUsuarioACliente } from '../modules/crm/crmRules.js';
 import { escucharTodosLosClientes, vincularUsuarioACliente } from '../modules/crm/crmService.js';
@@ -48,6 +67,7 @@ import {
   ETAPAS_KANBAN,
   ZONA_HORARIA_OBJETIVO,
   calcularExtensionPlazo,
+  calcularMetricasCsat,
   calcularMetricasMensuales,
   clasificarTicketsSoporte,
   esTicketDeHoy,
@@ -108,9 +128,13 @@ const META_VISTAS = Object.freeze({
     titulo: 'Operaciones y Comercial (ERP)',
     subtitulo: 'Inventario de activos, Órdenes de Trabajo (OT) y Cotizaciones PDF en CLP'
   },
+  accesos: {
+    titulo: 'Usuarios, Técnicos y Permisos',
+    subtitulo: 'Roles granulares por módulo, equipo técnico y solicitantes del portal'
+  },
   configuracion: {
-    titulo: 'Configuración',
-    subtitulo: 'Seguridad SHA-256, plantillas de respuesta rápida y estado del motor'
+    titulo: 'Configuración del Sistema',
+    subtitulo: 'Seguridad SHA-256, plantillas, empresa emisora y respaldo completo JSON'
   }
 });
 
@@ -133,6 +157,8 @@ const FORMATEADOR_FECHA_CL = new Intl.DateTimeFormat('es-CL', {
 
 const estadoPanel = {
   autenticado: false,
+  sesion: null,
+  simulacionRol: null,
   vistaActual: 'dashboard',
   vistaTickets: 'tabla', // 'tabla' | 'kanban'
   alcanceTickets: 'todos', // 'todos' | 'hoy' | 'anteriores' | 'vencidos'
@@ -148,6 +174,7 @@ const estadoPanel = {
   cotizaciones: [],
   empresa: { ...EMPRESA_EMISORA_DEFECTO },
   tecnicos: EQUIPO_TECNICO_DEFECTO.map((t) => ({ ...t })),
+  roles: ROLES_DEFECTO.map((r) => ({ ...r, permisos: { ...r.permisos } })),
   plantillas: [],
   ticketDetalleId: null,
   modoDatos: 'local',
@@ -160,11 +187,17 @@ const estadoPanel = {
   desuscribirCotizaciones: null,
   desuscribirEmpresa: null,
   desuscribirEquipoTecnico: null,
+  desuscribirRoles: null,
   intervaloReloj: null,
   modalEstado: { ticket: null, nuevoEstado: null },
   modalExtension: { ticket: null, alTopeSeleccionado: false },
-  modalClaveUsuario: { usuario: null }
+  modalClaveUsuario: { usuario: null },
+  modalRolEditando: null
 };
+
+function getSesionEfectiva() {
+  return estadoPanel.simulacionRol || estadoPanel.sesion || crearSesionSuperAdmin();
+}
 
 const dom = {};
 
@@ -194,6 +227,46 @@ const controladorCrm = crearControladorCrm({
   onAbrirModalClaveUsuario: (usuario) => {
     abrirModalClaveUsuario(usuario);
   },
+  onToggleEstadoUsuario: async (usuario, feedbackEl) => {
+    const sesion = getSesionEfectiva();
+    if (!tienePermiso(sesion, 'admin_usuarios')) {
+      mostrarFeedback(feedbackEl, 'error', 'Tu perfil no tiene permiso para modificar usuarios.');
+      return;
+    }
+    const proximoDeshabilitado = !usuario.deshabilitado;
+    const accionTxt = proximoDeshabilitado ? 'deshabilitar' : 'habilitar';
+    try {
+      await cambiarEstadoUsuarioPorAdmin({
+        user_id: usuario.user_id,
+        deshabilitado: proximoDeshabilitado
+      });
+      mostrarFeedback(
+        feedbackEl,
+        'success',
+        `Solicitante ${usuario.user_id} (${usuario.nombre_apellido}) ${proximoDeshabilitado ? 'deshabilitado' : 'habilitado'} correctamente.`
+      );
+    } catch (err) {
+      mostrarFeedback(feedbackEl, 'error', err.message || `No se pudo ${accionTxt} el solicitante.`);
+    }
+  },
+  onEliminarUsuario: async (usuario, feedbackEl) => {
+    const sesion = getSesionEfectiva();
+    if (!tienePermiso(sesion, 'admin_usuarios') || !tienePermiso(sesion, 'admin_eliminar')) {
+      mostrarFeedback(feedbackEl, 'error', 'Tu perfil no tiene permiso para eliminar solicitantes.');
+      return;
+    }
+    const confirmado = window.confirm(
+      `¿Eliminar definitivamente al solicitante ${usuario.user_id} (${usuario.nombre_apellido})? Esta acción quitará su ficha de usuario en el portal (los tickets previos conservan su código histórico).`
+    );
+    if (!confirmado) return;
+    try {
+      await eliminarUsuarioPorAdmin(usuario.user_id);
+      mostrarFeedback(feedbackEl, 'success', `Solicitante ${usuario.user_id} eliminado definitivamente.`);
+    } catch (err) {
+      mostrarFeedback(feedbackEl, 'error', err.message || 'No se pudo eliminar el solicitante.');
+    }
+  },
+  getPermisos: () => getSesionEfectiva()?.permisos || crearMapaPermisos(true),
   onNuevaOtCliente: (cliente) => {
     controladorErpComercial.abrirNuevaOtPrellenada({
       clienteId: cliente.id || cliente.codigo,
@@ -243,6 +316,7 @@ function capturarElementos() {
   dom.pantallaAcceso = document.getElementById('pantalla-acceso-soporte');
   dom.panelSoporte = document.getElementById('panel-soporte');
   dom.formAcceso = document.getElementById('form-acceso-soporte');
+  dom.selectPerfilAcceso = document.getElementById('soporte-perfil-select');
   dom.inputClave = document.getElementById('soporte-clave');
   dom.hintEjemplo = document.getElementById('acceso-hint-ejemplo');
   dom.feedbackAcceso = document.getElementById('acceso-feedback');
@@ -252,6 +326,7 @@ function capturarElementos() {
   dom.sidebarMobileBackdrop = document.getElementById('sidebar-mobile-backdrop');
   dom.btnBloquear = document.getElementById('btn-bloquear-soporte');
 
+  dom.sidebarGroups = document.querySelectorAll('.sidebar-group[data-sidebar-group]');
   dom.navItems = document.querySelectorAll('.nav-item[data-vista]');
   dom.badgePendientes = document.getElementById('badge-nav-pendientes');
   dom.badgeVencidos = document.getElementById('badge-nav-vencidos');
@@ -263,6 +338,8 @@ function capturarElementos() {
   dom.btnTopbarExportCsv = document.getElementById('btn-topbar-export-csv');
   dom.pillConexion = document.getElementById('soporte-conn-pill');
   dom.textoConexion = document.getElementById('soporte-conn-text');
+  dom.topbarRoleBadge = document.getElementById('topbar-role-badge');
+  dom.btnSalirSimulacionRol = document.getElementById('btn-salir-simulacion-rol');
   dom.btnTopbarAlertas = document.getElementById('btn-topbar-alertas');
   dom.badgeTopbarAlertas = document.getElementById('badge-topbar-alertas');
   dom.popoverAlertasTopbar = document.getElementById('popover-alertas-topbar');
@@ -281,8 +358,24 @@ function capturarElementos() {
     tickets: document.getElementById('vista-tickets'),
     crm: document.getElementById('vista-crm'),
     erp: document.getElementById('vista-erp'),
+    accesos: document.getElementById('vista-accesos'),
     configuracion: document.getElementById('vista-configuracion')
   };
+
+  // Vista Accesos / Roles / Técnicos / Solicitantes
+  dom.bannerSimulacionRol = document.getElementById('banner-simulacion-rol');
+  dom.bannerSimulacionTexto = document.getElementById('banner-simulacion-texto');
+  dom.listaRolesPermisos = document.getElementById('lista-roles-permisos');
+  dom.btnNuevoRol = document.getElementById('btn-nuevo-rol');
+  dom.rolesFeedback = document.getElementById('roles-feedback');
+  dom.accesosUsuariosResumen = document.getElementById('accesos-usuarios-resumen');
+  dom.btnIrSolicitantesDesdeAccesos = document.getElementById('btn-ir-solicitantes-desde-accesos');
+
+  // Botones sensibles a permisos
+  dom.btnCrmNuevoCliente = document.getElementById('btn-crm-nuevo-cliente');
+  dom.btnErpSubtabInventario = document.getElementById('btn-erp-subtab-inventario');
+  dom.btnErpSubtabOt = document.getElementById('btn-erp-subtab-ot');
+  dom.btnErpSubtabCotizaciones = document.getElementById('btn-erp-subtab-cotizaciones');
 
   dom.homeMetricsGrid = document.getElementById('home-metrics-grid');
   dom.homeSlaGrid = document.getElementById('home-sla-grid');
@@ -361,6 +454,8 @@ function capturarElementos() {
   dom.drawerFeedback = document.getElementById('drawer-feedback');
   dom.btnDrawerComentar = document.getElementById('btn-drawer-comentar');
   dom.btnDrawerResolverConNota = document.getElementById('btn-drawer-resolver-con-nota');
+  dom.drawerTicketCsat = document.getElementById('drawer-ticket-csat');
+  dom.drawerTicketCsatBox = document.getElementById('drawer-ticket-csat-box');
   dom.drawerTimeline = document.getElementById('drawer-timeline');
 
   // Modales
@@ -408,6 +503,21 @@ function capturarElementos() {
   dom.btnConfirmarClaveAdmin = document.getElementById('btn-confirmar-modal-clave-admin');
   dom.btnCerrarModalClaveAdmin = document.getElementById('btn-cerrar-modal-clave-admin');
   dom.btnCancelarModalClaveAdmin = document.getElementById('btn-cancelar-modal-clave-admin');
+
+  // Modal Perfil / Rol
+  dom.modalRolPermisos = document.getElementById('modal-rol-permisos');
+  dom.modalRolTitulo = document.getElementById('modal-rol-titulo');
+  dom.formModalRol = document.getElementById('form-modal-rol');
+  dom.rolNombre = document.getElementById('rol-nombre');
+  dom.rolActivo = document.getElementById('rol-activo');
+  dom.rolDescripcion = document.getElementById('rol-descripcion');
+  dom.rolClave = document.getElementById('rol-clave');
+  dom.rolClaveHint = document.getElementById('rol-clave-hint');
+  dom.rolPermisosGrid = document.getElementById('rol-permisos-grid');
+  dom.feedbackModalRol = document.getElementById('modal-rol-feedback');
+  dom.btnConfirmarModalRol = document.getElementById('btn-confirmar-modal-rol');
+  dom.btnCerrarModalRol = document.getElementById('btn-cerrar-modal-rol');
+  dom.btnCancelarModalRol = document.getElementById('btn-cancelar-modal-rol');
 
   controladorCrm.capturarElementosCrm();
   controladorErp.capturarElementosErp();
@@ -618,6 +728,11 @@ function renderizarDashboard(metricas) {
     ? Math.min(100, Math.max(0, metricas.porcentajeResueltos24h))
     : 0;
 
+  const csat = calcularMetricasCsat(estadoPanel.tickets);
+  const textoCsat = csat.totalCalificados > 0 && csat.promedioEstrellas !== null
+    ? `${csat.promedioEstrellas.toFixed(1)} / 5 ★`
+    : 'Sin datos';
+
   dom.homeSlaGrid.innerHTML = `
     <article class="metric-card" data-kpi="promedio-resolucion">
       <div class="metric-label">Tiempo Promedio de Resolución</div>
@@ -638,6 +753,12 @@ function renderizarDashboard(metricas) {
       <div class="metric-label">Tiempo Promedio Primera Respuesta</div>
       <div class="metric-value" style="font-size: 1.5rem;">${escaparHtml(metricas.tiempoPromedioRespuestaHorasMinutos)}</div>
       <div class="metric-sub">Basado en ${metricas.muestrasRespuesta} ticket(s) gestionado(s) este mes</div>
+    </article>
+
+    <article class="metric-card ${csat.totalCalificados > 0 && (csat.promedioEstrellas || 0) >= 4 ? 'metric-success' : ''}" data-kpi="csat-promedio">
+      <div class="metric-label">Satisfacción CSAT (★)</div>
+      <div class="metric-value" style="font-size: 1.5rem;">${escaparHtml(textoCsat)}</div>
+      <div class="metric-sub">${csat.totalCalificados > 0 ? `${csat.porcentajeSatisfechos}% satisfecho · ${csat.totalCalificados} evaluación(es)` : 'Aún sin calificaciones de clientes'}</div>
     </article>
   `;
 
@@ -814,6 +935,8 @@ function renderizarTablaTickets(filtrados, ahora) {
     return;
   }
 
+  const puedeGestionar = tienePermiso(getSesionEfectiva(), 'tickets_gestionar');
+
   dom.ticketsTablaBody.innerHTML = filtrados
     .map((ticket) => {
       const etapa = obtenerEtapaOperativaTicket(ticket);
@@ -853,7 +976,7 @@ function renderizarTablaTickets(filtrados, ahora) {
           <td>
             <div class="table-actions-cell">
               <button type="button" class="btn-action" data-open-ticket="${escaparHtml(ticket.ticket_id)}">Ver</button>
-              ${esPendiente ? `
+              ${esPendiente && puedeGestionar ? `
                 <button type="button" class="btn-action btn-action-extender" data-accion="extender" data-id="${escaparHtml(ticket.ticket_id)}" ${evalPlazo.puedeExtender ? '' : 'disabled'}>
                   +Plazo
                 </button>
@@ -870,6 +993,7 @@ function renderizarTablaTickets(filtrados, ahora) {
 }
 
 function renderizarKanbanTickets(filtrados, ahora) {
+  const puedeGestionar = tienePermiso(getSesionEfectiva(), 'tickets_gestionar');
   dom.ticketsKanbanWrap.innerHTML = COLUMNAS_KANBAN
     .map((col) => {
       const items = filtrados.filter((t) => obtenerEtapaOperativaTicket(t) === col.id);
@@ -893,7 +1017,7 @@ function renderizarKanbanTickets(filtrados, ahora) {
             return `
               <article
                 class="kanban-card ${evalPlazo.estaVencido24h ? 'kanban-card-vencido' : ''}"
-                draggable="true"
+                draggable="${puedeGestionar ? 'true' : 'false'}"
                 data-kanban-ticket="${escaparHtml(ticket.ticket_id)}"
                 data-open-ticket="${escaparHtml(ticket.ticket_id)}"
               >
@@ -912,6 +1036,7 @@ function renderizarKanbanTickets(filtrados, ahora) {
                     class="kanban-stage-select"
                     data-kanban-select="${escaparHtml(ticket.ticket_id)}"
                     aria-label="Cambiar estado de ${escaparHtml(ticket.ticket_id)}"
+                    ${puedeGestionar ? '' : 'disabled'}
                   >
                     ${opcionesSelect}
                   </select>
@@ -937,6 +1062,324 @@ function renderizarKanbanTickets(filtrados, ahora) {
     .join('');
 }
 
+function poblarSelectorPerfilesAcceso(roles = estadoPanel.roles) {
+  if (!dom.selectPerfilAcceso) return;
+  const valorPrevio = dom.selectPerfilAcceso.value || 'superadmin';
+  const activos = (Array.isArray(roles) ? roles : []).filter((r) => r.activo !== false);
+  dom.selectPerfilAcceso.innerHTML = [
+    '<option value="superadmin">Súper Administrador (Acceso Total)</option>',
+    ...activos.map(
+      (r) => `<option value="${escaparHtml(r.id)}">${escaparHtml(r.nombre)} · ${escaparHtml(r.id)}</option>`
+    )
+  ].join('');
+  const sigueDisponible = valorPrevio === 'superadmin' || activos.some((r) => r.id === valorPrevio);
+  dom.selectPerfilAcceso.value = sigueDisponible ? valorPrevio : 'superadmin';
+}
+
+function sincronizarSidebarActivo() {
+  const vista = estadoPanel.vistaActual;
+  const crmEsSolicitantes = !document.getElementById('crm-panel-solicitantes')?.classList.contains('oculto');
+  const erpEsOt = !document.getElementById('erp-panel-ot')?.classList.contains('oculto');
+  const erpEsCot = !document.getElementById('erp-panel-cotizaciones')?.classList.contains('oculto');
+  const erpSubActual = erpEsOt ? 'ot' : erpEsCot ? 'cotizaciones' : 'inventario';
+  const crmSubActual = crmEsSolicitantes ? 'solicitantes' : 'clientes';
+
+  dom.navItems.forEach((btn) => {
+    const btnVista = btn.dataset.vista;
+    if (btnVista !== vista) {
+      btn.classList.remove('activo');
+      return;
+    }
+    if (vista === 'crm' && btn.dataset.crmSubtabTarget) {
+      btn.classList.toggle('activo', btn.dataset.crmSubtabTarget === crmSubActual);
+    } else if (vista === 'erp' && btn.dataset.erpSubtabTarget) {
+      btn.classList.toggle('activo', btn.dataset.erpSubtabTarget === erpSubActual);
+    } else {
+      btn.classList.add('activo');
+    }
+  });
+}
+
+function aplicarPermisosUI() {
+  const sesion = getSesionEfectiva();
+  const esSimulacion = Boolean(estadoPanel.simulacionRol);
+
+  if (dom.topbarRoleBadge) {
+    dom.topbarRoleBadge.textContent = esSimulacion
+      ? `Vista previa: ${sesion.nombre}`
+      : (sesion.tipo === 'superadmin' ? 'Súper Admin' : sesion.nombre);
+    dom.topbarRoleBadge.classList.toggle('badge-role-sim', esSimulacion);
+  }
+  if (dom.btnSalirSimulacionRol) {
+    dom.btnSalirSimulacionRol.classList.toggle('oculto', !esSimulacion);
+  }
+  if (dom.bannerSimulacionRol && dom.bannerSimulacionTexto) {
+    dom.bannerSimulacionRol.classList.toggle('oculto', !esSimulacion);
+    if (esSimulacion) {
+      dom.bannerSimulacionTexto.textContent =
+        `Estás probando los módulos habilitados para "${sesion.nombre}". Haz clic en "Salir vista previa" en la barra superior para volver como Súper Administrador.`;
+    }
+  }
+
+  dom.navItems.forEach((btn) => {
+    const v = btn.dataset.vista;
+    const subErp = btn.dataset.erpSubtabTarget || '';
+    const permitido = puedeAccederVista(sesion, v, subErp);
+    btn.classList.toggle('oculto', !permitido);
+  });
+
+  dom.sidebarGroups?.forEach((grupo) => {
+    const items = Array.from(grupo.querySelectorAll('.nav-item[data-vista]'));
+    const algunoVisible = items.some((el) => !el.classList.contains('oculto'));
+    grupo.classList.toggle('oculto', !algunoVisible);
+  });
+
+  if (dom.btnCrmNuevoCliente) {
+    dom.btnCrmNuevoCliente.classList.toggle('oculto', !tienePermiso(sesion, 'crm_editar'));
+  }
+  if (dom.btnErpSubtabInventario) {
+    dom.btnErpSubtabInventario.classList.toggle('oculto', !tienePermiso(sesion, 'erp_inventario'));
+  }
+  if (dom.btnErpSubtabOt) {
+    dom.btnErpSubtabOt.classList.toggle('oculto', !tienePermiso(sesion, 'erp_ot'));
+  }
+  if (dom.btnErpSubtabCotizaciones) {
+    dom.btnErpSubtabCotizaciones.classList.toggle('oculto', !tienePermiso(sesion, 'erp_cotizaciones'));
+  }
+
+  if (!puedeAccederVista(sesion, estadoPanel.vistaActual)) {
+    cambiarVista('dashboard');
+  }
+}
+
+function renderizarAccesos() {
+  const sesion = getSesionEfectiva();
+  const puedeGestionarRoles = tienePermiso(sesion, 'admin_usuarios');
+  const puedeEliminar = tienePermiso(sesion, 'admin_eliminar');
+  const esSuperAdminReal = estadoPanel.sesion?.tipo === 'superadmin';
+
+  if (dom.btnNuevoRol) {
+    dom.btnNuevoRol.disabled = !puedeGestionarRoles;
+  }
+
+  if (dom.listaRolesPermisos) {
+    dom.listaRolesPermisos.innerHTML = estadoPanel.roles.length
+      ? estadoPanel.roles
+          .map((rol) => {
+            const modulos = obtenerResumenModulosRol(rol);
+            const badgesModulos = modulos.length
+              ? modulos.map((m) => `<span class="badge badge-etapa-abierto">${escaparHtml(m)}</span>`).join('')
+              : '<span class="badge badge-etapa-nulo">Solo Dashboard</span>';
+            const tieneClave = Boolean(rol.password_hash && rol.password_salt);
+            const badgeEstado = rol.activo !== false
+              ? '<span class="badge badge-crm-activo">Activo</span>'
+              : '<span class="badge badge-etapa-nulo">Inactivo</span>';
+            const badgeClave = tieneClave
+              ? '<span class="badge badge-estado-resuelto">Clave activa</span>'
+              : '<span class="badge badge-estado-pendiente">Sin clave asignada</span>';
+
+            return `
+              <article class="role-card" data-rol-id="${escaparHtml(rol.id)}">
+                <div class="role-card-head">
+                  <div>
+                    <strong>${escaparHtml(rol.nombre)}</strong>
+                    <span class="table-sub"><code>${escaparHtml(rol.id)}</code></span>
+                  </div>
+                  <div style="display:flex; gap:4px; flex-wrap:wrap; justify-content:flex-end;">
+                    ${badgeEstado}
+                    ${badgeClave}
+                  </div>
+                </div>
+                <p class="role-card-desc">${escaparHtml(rol.descripcion || 'Perfil operativo configurable.')}</p>
+                <div class="role-card-badges">${badgesModulos}</div>
+                <div class="role-card-actions">
+                  ${puedeGestionarRoles ? `
+                    <button type="button" class="btn-action" data-editar-rol="${escaparHtml(rol.id)}">
+                      Editar permisos / clave
+                    </button>
+                    <button type="button" class="btn-action" data-toggle-rol="${escaparHtml(rol.id)}">
+                      ${rol.activo !== false ? 'Desactivar' : 'Activar'}
+                    </button>
+                  ` : ''}
+                  ${esSuperAdminReal ? `
+                    <button type="button" class="btn-action btn-action-extender" data-simular-rol="${escaparHtml(rol.id)}">
+                      Probar vista
+                    </button>
+                  ` : ''}
+                  ${puedeGestionarRoles && puedeEliminar ? `
+                    <button type="button" class="btn-action btn-action-rechazar" data-eliminar-rol="${escaparHtml(rol.id)}">
+                      Eliminar
+                    </button>
+                  ` : ''}
+                </div>
+              </article>
+            `;
+          })
+          .join('')
+      : '<div class="empty-state"><strong>Sin perfiles configurados</strong><span>Crea un perfil con el botón "+ Nuevo Perfil / Rol".</span></div>';
+  }
+
+  if (dom.listaTecnicosConfig) {
+    dom.listaTecnicosConfig.innerHTML = estadoPanel.tecnicos.length
+      ? estadoPanel.tecnicos
+          .map((tec) => {
+            const activo = tec.estado === ESTADOS_TECNICO.ACTIVO;
+            return `
+              <div class="template-item-row">
+                <div>
+                  <strong>${escaparHtml(tec.nombre)} <span class="badge ${activo ? 'badge-crm-activo' : 'badge-etapa-nulo'}" style="margin-left: 6px;">${escaparHtml(tec.estado)}</span></strong>
+                  <p>${escaparHtml(tec.especialidad)} · <code>${escaparHtml(tec.id)}</code></p>
+                </div>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                  ${puedeGestionarRoles ? `
+                    <button type="button" class="btn-action ${activo ? '' : 'btn-action-extender'}" data-toggle-tecnico="${escaparHtml(tec.id)}">
+                      ${activo ? 'Desactivar' : 'Activar'}
+                    </button>
+                  ` : ''}
+                  ${puedeGestionarRoles && puedeEliminar ? `
+                    <button type="button" class="btn-action btn-action-rechazar" data-delete-tecnico="${escaparHtml(tec.id)}">
+                      Eliminar
+                    </button>
+                  ` : ''}
+                </div>
+              </div>
+            `;
+          })
+          .join('')
+      : '<div class="empty-state"><strong>Sin técnicos registrados</strong><span>Agrega al menos un responsable abajo.</span></div>';
+  }
+
+  if (dom.accesosUsuariosResumen) {
+    const total = estadoPanel.usuarios.length;
+    const deshabilitados = estadoPanel.usuarios.filter((u) => Boolean(u.deshabilitado)).length;
+    const activos = total - deshabilitados;
+    const recientes = estadoPanel.usuarios.slice(0, 5);
+    const itemsHtml = recientes.length
+      ? recientes
+          .map((u) => `
+            <div class="template-item-row">
+              <div>
+                <strong><code>${escaparHtml(u.user_id)}</code> · ${escaparHtml(u.nombre_apellido)}</strong>
+                <p>${escaparHtml(u.area_trabajo)} · ${u.deshabilitado ? 'Deshabilitado' : 'Habilitado'}</p>
+              </div>
+              <span class="badge ${u.deshabilitado ? 'badge-estado-vencido' : 'badge-estado-resuelto'}">
+                ${u.deshabilitado ? 'Deshabilitado' : 'Habilitado'}
+              </span>
+            </div>
+          `)
+          .join('')
+      : '<div class="empty-state"><strong>Sin solicitantes</strong><span>Los usuarios USR-XXXXXX aparecerán aquí al registrarse.</span></div>';
+
+    dom.accesosUsuariosResumen.innerHTML = `
+      <div class="drawer-meta-grid" style="margin-bottom: 10px;">
+        <div class="drawer-meta-item"><span>Total USR</span><strong>${total}</strong></div>
+        <div class="drawer-meta-item"><span>Habilitados / Deshab.</span><strong>${activos} / ${deshabilitados}</strong></div>
+      </div>
+      ${itemsHtml}
+    `;
+  }
+}
+
+function abrirModalRol(rol = null) {
+  estadoPanel.modalRolEditando = rol || null;
+  mostrarFeedback(dom.feedbackModalRol, '', '');
+  dom.modalRolTitulo.textContent = rol ? `Editar Perfil · ${rol.nombre}` : 'Nuevo Perfil / Rol de Acceso';
+  dom.rolNombre.value = rol?.nombre || '';
+  dom.rolActivo.value = rol?.activo === false ? 'false' : 'true';
+  dom.rolDescripcion.value = rol?.descripcion || '';
+  dom.rolClave.value = '';
+  dom.rolClaveHint.textContent = rol?.password_hash
+    ? '(dejar en blanco para conservar la clave actual)'
+    : '(obligatoria al crear, mínimo 6 caracteres)';
+
+  const permisosActuales = rol?.permisos || crearMapaPermisos(false);
+  dom.rolPermisosGrid.innerHTML = PERMISOS_SISTEMA.map(
+    (p) => `
+      <label class="rol-permiso-check">
+        <input type="checkbox" name="rolPermiso" value="${escaparHtml(p.key)}" ${permisosActuales[p.key] ? 'checked' : ''}>
+        <span><strong>${escaparHtml(p.grupo)}</strong><br>${escaparHtml(p.label.replace(/^[^·]+·\s*/, ''))}</span>
+      </label>
+    `
+  ).join('');
+
+  dom.modalRolPermisos.classList.remove('oculto');
+  dom.rolNombre.focus();
+}
+
+function cerrarModalRol() {
+  dom.modalRolPermisos?.classList.add('oculto');
+  estadoPanel.modalRolEditando = null;
+}
+
+async function manejarGuardarRol(event) {
+  event.preventDefault();
+  mostrarFeedback(dom.feedbackModalRol, '', '');
+  const sesion = getSesionEfectiva();
+  if (!tienePermiso(sesion, 'admin_usuarios')) {
+    mostrarFeedback(dom.feedbackModalRol, 'error', 'No tienes permiso para configurar roles.');
+    return;
+  }
+
+  const val = validarDatosRol({
+    nombre: dom.rolNombre.value,
+    descripcion: dom.rolDescripcion.value
+  });
+  if (!val.valido) {
+    mostrarFeedback(dom.feedbackModalRol, 'error', val.errores.join(' '));
+    return;
+  }
+
+  const editando = estadoPanel.modalRolEditando;
+  const claveIngresada = dom.rolClave.value.trim();
+  const permisos = crearMapaPermisos(false);
+  dom.rolPermisosGrid.querySelectorAll('input[name="rolPermiso"]:checked').forEach((chk) => {
+    permisos[chk.value] = true;
+  });
+
+  if (!editando && !claveIngresada) {
+    mostrarFeedback(dom.feedbackModalRol, 'error', 'Debes definir una clave de acceso (mín. 6 caracteres) para el nuevo perfil.');
+    return;
+  }
+
+  dom.btnConfirmarModalRol.disabled = true;
+  dom.btnConfirmarModalRol.textContent = 'Guardando...';
+  try {
+    let password_hash = editando?.password_hash || '';
+    let password_salt = editando?.password_salt || '';
+    if (claveIngresada) {
+      const cred = await crearCredencialRol(claveIngresada);
+      password_hash = cred.hash;
+      password_salt = cred.salt;
+    }
+
+    const nuevoObj = {
+      id: editando?.id || generarCodigoRol(estadoPanel.roles),
+      nombre: val.datosLimpios.nombre,
+      descripcion: val.datosLimpios.descripcion,
+      activo: dom.rolActivo.value !== 'false',
+      password_hash,
+      password_salt,
+      permisos
+    };
+
+    const nuevaLista = editando
+      ? estadoPanel.roles.map((r) => (r.id === editando.id ? nuevoObj : r))
+      : [...estadoPanel.roles, nuevoObj];
+
+    const res = await guardarRoles(nuevaLista);
+    estadoPanel.roles = res.roles;
+    poblarSelectorPerfilesAcceso(estadoPanel.roles);
+    cerrarModalRol();
+    renderizarAccesos();
+    mostrarFeedback(dom.rolesFeedback, 'success', `Perfil ${nuevoObj.nombre} (${nuevoObj.id}) guardado.`);
+  } catch (err) {
+    mostrarFeedback(dom.feedbackModalRol, 'error', err.message || 'No se pudo guardar el perfil.');
+  } finally {
+    dom.btnConfirmarModalRol.disabled = false;
+    dom.btnConfirmarModalRol.textContent = 'Guardar Perfil';
+  }
+}
+
 async function renderizarConfiguracion() {
   const [estadoAdmin, contexto] = await Promise.all([
     obtenerEstadoPasswordAdmin(),
@@ -959,6 +1402,7 @@ async function renderizarConfiguracion() {
   }
   dom.configMotorInfo.textContent = authInfo;
 
+  const puedeEliminar = tienePermiso(getSesionEfectiva(), 'admin_eliminar');
   estadoPanel.plantillas = obtenerPlantillasRespuesta();
   dom.listaPlantillasConfig.innerHTML = estadoPanel.plantillas.length
     ? estadoPanel.plantillas
@@ -969,9 +1413,11 @@ async function renderizarConfiguracion() {
               <strong>${escaparHtml(tpl.titulo)}</strong>
               <p>${escaparHtml(tpl.texto)}</p>
             </div>
-            <button type="button" class="btn-action btn-action-rechazar" data-delete-tpl="${escaparHtml(tpl.id)}">
-              Eliminar
-            </button>
+            ${puedeEliminar ? `
+              <button type="button" class="btn-action btn-action-rechazar" data-delete-tpl="${escaparHtml(tpl.id)}">
+                Eliminar
+              </button>
+            ` : ''}
           </div>
         `
         )
@@ -987,27 +1433,6 @@ async function renderizarConfiguracion() {
   if (dom.empEmail) dom.empEmail.value = emp.email || '';
   if (dom.empDatosBancarios) dom.empDatosBancarios.value = emp.datosBancarios || '';
   if (dom.empPiePagina) dom.empPiePagina.value = emp.piePagina || '';
-
-  if (dom.listaTecnicosConfig) {
-    dom.listaTecnicosConfig.innerHTML = estadoPanel.tecnicos.length
-      ? estadoPanel.tecnicos
-          .map((tec) => {
-            const activo = tec.estado === ESTADOS_TECNICO.ACTIVO;
-            return `
-              <div class="template-item-row">
-                <div>
-                  <strong>${escaparHtml(tec.nombre)} <span class="badge ${activo ? 'badge-crm-activo' : 'badge-etapa-nulo'}" style="margin-left: 6px;">${escaparHtml(tec.estado)}</span></strong>
-                  <p>${escaparHtml(tec.especialidad)} · <code>${escaparHtml(tec.id)}</code></p>
-                </div>
-                <button type="button" class="btn-action ${activo ? '' : 'btn-action-extender'}" data-toggle-tecnico="${escaparHtml(tec.id)}">
-                  ${activo ? 'Desactivar' : 'Activar'}
-                </button>
-              </div>
-            `;
-          })
-          .join('')
-      : '<div class="empty-state"><strong>Sin técnicos registrados</strong><span>Agrega al menos un responsable abajo.</span></div>';
-  }
 }
 
 function renderizarDetalleDrawer() {
@@ -1125,9 +1550,11 @@ function renderizarDetalleDrawer() {
     </div>
   `;
 
+  const puedeGestionarTickets = tienePermiso(getSesionEfectiva(), 'tickets_gestionar');
+
   if (['abierto', 'en_proceso', 'esperando_cliente', 'resuelto'].includes(etapa)) {
     dom.drawerSelectEtapa.value = etapa;
-    dom.drawerSelectEtapa.disabled = false;
+    dom.drawerSelectEtapa.disabled = !puedeGestionarTickets;
   } else {
     dom.drawerSelectEtapa.disabled = true;
   }
@@ -1143,18 +1570,55 @@ function renderizarDetalleDrawer() {
       ...activos.map((n) => `<option value="${escaparHtml(n)}">${escaparHtml(n)}</option>`)
     ].join('');
     dom.drawerSelectTecnico.value = actual;
+    dom.drawerSelectTecnico.disabled = !puedeGestionarTickets;
+  }
+  if (dom.btnDrawerAsignarTecnico) {
+    dom.btnDrawerAsignarTecnico.disabled = !puedeGestionarTickets;
+  }
+  if (dom.btnDrawerResolverConNota) {
+    dom.btnDrawerResolverConNota.classList.toggle('oculto', !puedeGestionarTickets);
+  }
+  if (dom.btnTicketGenerarOt) {
+    dom.btnTicketGenerarOt.classList.toggle('oculto', !tienePermiso(getSesionEfectiva(), 'erp_ot'));
+  }
+  if (dom.btnTicketCrearCotizacion) {
+    dom.btnTicketCrearCotizacion.classList.toggle('oculto', !tienePermiso(getSesionEfectiva(), 'erp_cotizaciones'));
   }
 
-  dom.drawerActionButtons.innerHTML = esPendiente
-    ? `
-      <button type="button" class="btn-action btn-action-extender" data-accion="extender" data-id="${escaparHtml(ticket.ticket_id)}" ${evalPlazo.puedeExtender ? '' : 'disabled'}>
-        ${evalPlazo.puedeExtender ? `Extender (${evalPlazo.horasExtensionDisponibles.toFixed(1)} h disp.)` : 'Límite 48 h'}
-      </button>
-      <button type="button" class="btn-action btn-action-resolver" data-accion="resuelto" data-id="${escaparHtml(ticket.ticket_id)}">Resolver</button>
-      <button type="button" class="btn-action btn-action-rechazar" data-accion="rechazado" data-id="${escaparHtml(ticket.ticket_id)}">Rechazar</button>
-      <button type="button" class="btn-action btn-action-anular" data-accion="nulo" data-id="${escaparHtml(ticket.ticket_id)}">Anular</button>
-    `
-    : `<span class="field-hint">Ticket cerrado en estado <strong>${escaparHtml(etiquetaEstado)}</strong>. Puedes reabrirlo cambiando su etapa arriba.</span>`;
+  dom.drawerActionButtons.innerHTML = !puedeGestionarTickets
+    ? '<span class="field-hint">Modo solo lectura según los permisos de tu perfil.</span>'
+    : esPendiente
+      ? `
+        <button type="button" class="btn-action btn-action-extender" data-accion="extender" data-id="${escaparHtml(ticket.ticket_id)}" ${evalPlazo.puedeExtender ? '' : 'disabled'}>
+          ${evalPlazo.puedeExtender ? `Extender (${evalPlazo.horasExtensionDisponibles.toFixed(1)} h disp.)` : 'Límite 48 h'}
+        </button>
+        <button type="button" class="btn-action btn-action-resolver" data-accion="resuelto" data-id="${escaparHtml(ticket.ticket_id)}">Resolver</button>
+        <button type="button" class="btn-action btn-action-rechazar" data-accion="rechazado" data-id="${escaparHtml(ticket.ticket_id)}">Rechazar</button>
+        <button type="button" class="btn-action btn-action-anular" data-accion="nulo" data-id="${escaparHtml(ticket.ticket_id)}">Anular</button>
+      `
+      : `<span class="field-hint">Ticket cerrado en estado <strong>${escaparHtml(etiquetaEstado)}</strong>. Puedes reabrirlo cambiando su etapa arriba.</span>`;
+
+  if (dom.drawerTicketCsat && dom.drawerTicketCsatBox) {
+    const scoreRaw = Number(ticket.csatPuntuacion ?? ticket.csat?.puntuacion ?? 0);
+    if (Number.isFinite(scoreRaw) && scoreRaw >= 1) {
+      const score = Math.min(5, Math.max(1, Math.round(scoreRaw)));
+      const comentarioCsat = ticket.csatComentario ?? ticket.csat?.comentario ?? '';
+      const fechaCsat = ticket.csatFecha ?? ticket.csat?.fecha ?? null;
+      const estrellas = '★'.repeat(score) + '☆'.repeat(5 - score);
+      dom.drawerTicketCsat.classList.remove('oculto');
+      dom.drawerTicketCsatBox.innerHTML = `
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+          <span class="csat-drawer-stars" aria-label="${score} de 5 estrellas">${estrellas}</span>
+          <strong>${score} / 5</strong>
+          <span class="table-sub">${escaparHtml(formatearFechaSantiago(fechaCsat))}</span>
+        </div>
+        ${comentarioCsat ? `<p style="margin:6px 0 0; font-size:0.84rem;">"${escaparHtml(comentarioCsat)}"</p>` : '<span class="field-hint">Sin comentario adicional del cliente.</span>'}
+      `;
+    } else {
+      dom.drawerTicketCsat.classList.add('oculto');
+      dom.drawerTicketCsatBox.innerHTML = '';
+    }
+  }
 
   estadoPanel.plantillas = obtenerPlantillasRespuesta();
   dom.drawerTemplateChips.innerHTML = estadoPanel.plantillas
@@ -1215,20 +1679,43 @@ function renderizarTodo() {
   renderizarVistaTickets(clasificacion, ahora);
   controladorCrm.renderizarCrm();
   controladorErp.renderizarErp();
+  if (estadoPanel.vistaActual === 'accesos') {
+    renderizarAccesos();
+  }
   renderizarDetalleDrawer();
 }
 
-function cambiarVista(nombreVista) {
+function cambiarVista(nombreVista, { crmSubtab = '', erpSubtab = '' } = {}) {
+  const sesion = getSesionEfectiva();
   if (!dom.vistas[nombreVista]) return;
+
+  if (!puedeAccederVista(sesion, nombreVista, erpSubtab)) {
+    nombreVista = 'dashboard';
+  }
+
+  if (nombreVista === 'erp') {
+    let targetErp = erpSubtab;
+    if (!targetErp || !puedeAccederVista(sesion, 'erp', targetErp)) {
+      if (tienePermiso(sesion, 'erp_inventario')) targetErp = 'inventario';
+      else if (tienePermiso(sesion, 'erp_ot')) targetErp = 'ot';
+      else if (tienePermiso(sesion, 'erp_cotizaciones')) targetErp = 'cotizaciones';
+    }
+    if (targetErp) {
+      controladorErpComercial.cambiarSubtab(targetErp);
+    }
+  }
+
+  if (nombreVista === 'crm' && crmSubtab) {
+    controladorCrm.setSubtab(crmSubtab === 'solicitantes' ? 'solicitantes' : 'empresas');
+  }
+
   estadoPanel.vistaActual = nombreVista;
 
   for (const [clave, seccion] of Object.entries(dom.vistas)) {
     seccion.classList.toggle('oculto', clave !== nombreVista);
   }
 
-  dom.navItems.forEach((btn) => {
-    btn.classList.toggle('activo', btn.dataset.vista === nombreVista);
-  });
+  sincronizarSidebarActivo();
 
   const meta = META_VISTAS[nombreVista] || META_VISTAS.dashboard;
   dom.topbarTitle.textContent = meta.titulo;
@@ -1238,6 +1725,8 @@ function cambiarVista(nombreVista) {
 
   if (nombreVista === 'configuracion') {
     renderizarConfiguracion();
+  } else if (nombreVista === 'accesos') {
+    renderizarAccesos();
   }
 }
 
@@ -1581,8 +2070,10 @@ async function manejarConfirmarClaveAdmin(event) {
   }
 }
 
-async function iniciarPanelSoporte() {
+async function iniciarPanelSoporte(sesionInicial = null) {
   estadoPanel.autenticado = true;
+  estadoPanel.sesion = sesionInicial || estadoPanel.sesion || crearSesionSuperAdmin();
+  estadoPanel.simulacionRol = null;
   estadoPanel.plantillas = obtenerPlantillasRespuesta();
 
   if (localStorage.getItem(CLAVE_SIDEBAR_COLAPSADA) === '1') {
@@ -1591,6 +2082,7 @@ async function iniciarPanelSoporte() {
 
   dom.pantallaAcceso.classList.add('oculto');
   dom.panelSoporte.classList.remove('oculto');
+  aplicarPermisosUI();
 
   const contexto = await obtenerContextoDatos();
   estadoPanel.modoDatos = contexto.modo;
@@ -1626,6 +2118,9 @@ async function iniciarPanelSoporte() {
   if (typeof estadoPanel.desuscribirEquipoTecnico === 'function') {
     estadoPanel.desuscribirEquipoTecnico();
   }
+  if (typeof estadoPanel.desuscribirRoles === 'function') {
+    estadoPanel.desuscribirRoles();
+  }
 
   estadoPanel.desuscribirListener = await escucharTodosLosTickets(
     ({ tickets, metadata, modo }) => {
@@ -1644,6 +2139,9 @@ async function iniciarPanelSoporte() {
     ({ usuarios }) => {
       estadoPanel.usuarios = usuarios;
       controladorCrm.renderizarCrm();
+      if (estadoPanel.vistaActual === 'accesos') {
+        renderizarAccesos();
+      }
       renderizarDetalleDrawer();
     },
     (error) => {
@@ -1717,12 +2215,25 @@ async function iniciarPanelSoporte() {
       estadoPanel.tecnicos = tecnicos;
       renderizarDashboard(calcularMetricasMensuales(estadoPanel.tickets, new Date()));
       renderizarDetalleDrawer();
-      if (estadoPanel.vistaActual === 'configuracion') {
-        renderizarConfiguracion();
+      if (estadoPanel.vistaActual === 'accesos') {
+        renderizarAccesos();
       }
     },
     (error) => {
       console.error('[Workspace] Error al escuchar equipo técnico:', error);
+    }
+  );
+
+  estadoPanel.desuscribirRoles = await escucharRoles(
+    ({ roles }) => {
+      estadoPanel.roles = roles;
+      poblarSelectorPerfilesAcceso(roles);
+      if (estadoPanel.vistaActual === 'accesos') {
+        renderizarAccesos();
+      }
+    },
+    (error) => {
+      console.error('[Workspace] Error al escuchar roles:', error);
     }
   );
 
@@ -1735,6 +2246,9 @@ async function iniciarPanelSoporte() {
 function bloquearPanelSoporte() {
   sessionStorage.removeItem(CLAVE_SESION_SOPORTE);
   estadoPanel.autenticado = false;
+  estadoPanel.sesion = null;
+  estadoPanel.simulacionRol = null;
+  cerrarModalRol();
   cerrarDrawerDetalle();
   controladorErp.cerrarDrawerEquipo();
   controladorCrm.cerrarDrawerCrm();
@@ -1771,6 +2285,10 @@ function bloquearPanelSoporte() {
     estadoPanel.desuscribirEquipoTecnico();
     estadoPanel.desuscribirEquipoTecnico = null;
   }
+  if (typeof estadoPanel.desuscribirRoles === 'function') {
+    estadoPanel.desuscribirRoles();
+    estadoPanel.desuscribirRoles = null;
+  }
   if (estadoPanel.intervaloReloj) {
     clearInterval(estadoPanel.intervaloReloj);
     estadoPanel.intervaloReloj = null;
@@ -1787,23 +2305,31 @@ async function manejarSubmitAcceso(event) {
   event.preventDefault();
   mostrarFeedback(dom.feedbackAcceso, '', '');
 
+  const perfilId = dom.selectPerfilAcceso?.value || 'superadmin';
   const claveIngresada = dom.inputClave.value.trim();
-  const valida = await verificarPasswordAdmin(claveIngresada);
 
-  if (!valida) {
-    mostrarFeedback(dom.feedbackAcceso, 'error', 'Contraseña de administración incorrecta.');
+  try {
+    const sesion = await autenticarPerfilWorkspace({ perfilId, clave: claveIngresada });
+    sessionStorage.setItem(CLAVE_SESION_SOPORTE, JSON.stringify(sesion));
+    await iniciarPanelSoporte(sesion);
+  } catch (err) {
+    mostrarFeedback(dom.feedbackAcceso, 'error', err.message || 'Credenciales incorrectas.');
     dom.inputClave.select();
-    return;
   }
-
-  sessionStorage.setItem(CLAVE_SESION_SOPORTE, '1');
-  await iniciarPanelSoporte();
 }
 
 function enlazarEventos() {
   dom.formAcceso.addEventListener('submit', manejarSubmitAcceso);
+  dom.selectPerfilAcceso?.addEventListener('change', () => {
+    mostrarFeedback(dom.feedbackAcceso, '', '');
+  });
   dom.btnBloquear.addEventListener('click', bloquearPanelSoporte);
   dom.btnCambiarClaveAdmin.addEventListener('click', abrirModalClaveAdmin);
+  dom.btnSalirSimulacionRol?.addEventListener('click', () => {
+    estadoPanel.simulacionRol = null;
+    aplicarPermisosUI();
+    renderizarTodo();
+  });
 
   dom.btnSidebarCollapse.addEventListener('click', () => {
     const colapsada = dom.panelSoporte.classList.toggle('sidebar-colapsada');
@@ -1818,8 +2344,19 @@ function enlazarEventos() {
   });
 
   dom.navItems.forEach((btn) => {
-    btn.addEventListener('click', () => cambiarVista(btn.dataset.vista));
+    btn.addEventListener('click', () => {
+      cambiarVista(btn.dataset.vista, {
+        crmSubtab: btn.dataset.crmSubtabTarget || '',
+        erpSubtab: btn.dataset.erpSubtabTarget || ''
+      });
+    });
   });
+
+  document.getElementById('btn-crm-subtab-empresas')?.addEventListener('click', () => setTimeout(sincronizarSidebarActivo, 0));
+  document.getElementById('btn-crm-subtab-solicitantes')?.addEventListener('click', () => setTimeout(sincronizarSidebarActivo, 0));
+  dom.btnErpSubtabInventario?.addEventListener('click', () => setTimeout(sincronizarSidebarActivo, 0));
+  dom.btnErpSubtabOt?.addEventListener('click', () => setTimeout(sincronizarSidebarActivo, 0));
+  dom.btnErpSubtabCotizaciones?.addEventListener('click', () => setTimeout(sincronizarSidebarActivo, 0));
 
   // Búsqueda global + atajo Ctrl+K
   document.addEventListener('keydown', (event) => {
@@ -1829,6 +2366,10 @@ function enlazarEventos() {
       dom.globalSearch.focus();
       dom.globalSearch.select();
     } else if (event.key === 'Escape') {
+      if (dom.modalRolPermisos && !dom.modalRolPermisos.classList.contains('oculto')) {
+        cerrarModalRol();
+        return;
+      }
       if (controladorErpComercial.manejarEscape()) return;
       if (controladorCrm.manejarEscape()) return;
       if (!dom.drawerDetalle.classList.contains('oculto')) {
@@ -2264,10 +2805,89 @@ function enlazarEventos() {
     }
   });
 
-  // Configuración: Equipo Técnico / Operadores
+  // Usuarios, Técnicos y Permisos
+  dom.btnIrSolicitantesDesdeAccesos?.addEventListener('click', () => {
+    cambiarVista('crm', { crmSubtab: 'solicitantes' });
+  });
+
+  dom.btnNuevoRol?.addEventListener('click', () => abrirModalRol(null));
+  dom.formModalRol?.addEventListener('submit', manejarGuardarRol);
+  dom.btnCerrarModalRol?.addEventListener('click', cerrarModalRol);
+  dom.btnCancelarModalRol?.addEventListener('click', cerrarModalRol);
+
+  dom.listaRolesPermisos?.addEventListener('click', async (event) => {
+    const sesion = getSesionEfectiva();
+    const btnEdit = event.target.closest('[data-editar-rol]');
+    if (btnEdit) {
+      const rol = estadoPanel.roles.find((r) => r.id === btnEdit.dataset.editarRol);
+      if (rol) abrirModalRol(rol);
+      return;
+    }
+
+    const btnSim = event.target.closest('[data-simular-rol]');
+    if (btnSim && estadoPanel.sesion?.tipo === 'superadmin') {
+      const rol = estadoPanel.roles.find((r) => r.id === btnSim.dataset.simularRol);
+      if (!rol) return;
+      estadoPanel.simulacionRol = {
+        tipo: 'rol',
+        id: rol.id,
+        nombre: rol.nombre,
+        permisos: { ...rol.permisos }
+      };
+      aplicarPermisosUI();
+      renderizarTodo();
+      return;
+    }
+
+    const btnToggle = event.target.closest('[data-toggle-rol]');
+    if (btnToggle && tienePermiso(sesion, 'admin_usuarios')) {
+      const idRol = btnToggle.dataset.toggleRol;
+      const nuevaLista = estadoPanel.roles.map((r) =>
+        r.id === idRol ? { ...r, activo: r.activo === false } : r
+      );
+      btnToggle.disabled = true;
+      try {
+        const res = await guardarRoles(nuevaLista);
+        estadoPanel.roles = res.roles;
+        poblarSelectorPerfilesAcceso(estadoPanel.roles);
+        renderizarAccesos();
+        mostrarFeedback(dom.rolesFeedback, 'success', 'Estado del perfil actualizado.');
+      } catch (err) {
+        mostrarFeedback(dom.rolesFeedback, 'error', err.message || 'No se pudo actualizar el perfil.');
+        btnToggle.disabled = false;
+      }
+      return;
+    }
+
+    const btnDel = event.target.closest('[data-eliminar-rol]');
+    if (btnDel && tienePermiso(sesion, 'admin_usuarios') && tienePermiso(sesion, 'admin_eliminar')) {
+      const idRol = btnDel.dataset.eliminarRol;
+      const rol = estadoPanel.roles.find((r) => r.id === idRol);
+      if (!rol) return;
+      if (!window.confirm(`¿Eliminar definitivamente el perfil "${rol.nombre}" (${rol.id})?`)) return;
+      const nuevaLista = estadoPanel.roles.filter((r) => r.id !== idRol);
+      btnDel.disabled = true;
+      try {
+        const res = await guardarRoles(nuevaLista);
+        estadoPanel.roles = res.roles;
+        poblarSelectorPerfilesAcceso(estadoPanel.roles);
+        renderizarAccesos();
+        mostrarFeedback(dom.rolesFeedback, 'success', `Perfil ${rol.nombre} eliminado.`);
+      } catch (err) {
+        mostrarFeedback(dom.rolesFeedback, 'error', err.message || 'No se pudo eliminar el perfil.');
+        btnDel.disabled = false;
+      }
+    }
+  });
+
+  // Administración: Equipo Técnico / Operadores
   dom.formNuevoTecnico?.addEventListener('submit', async (event) => {
     event.preventDefault();
     mostrarFeedback(dom.tecnicosFeedback, '', '');
+    if (!tienePermiso(getSesionEfectiva(), 'admin_usuarios')) {
+      mostrarFeedback(dom.tecnicosFeedback, 'error', 'No tienes permiso para agregar técnicos.');
+      return;
+    }
     const val = validarDatosTecnico({
       nombre: dom.tecNombre.value,
       especialidad: dom.tecEspecialidad.value,
@@ -2299,7 +2919,7 @@ function enlazarEventos() {
       const res = await guardarConfigEquipoTecnico(nuevaLista);
       estadoPanel.tecnicos = res.tecnicos;
       dom.formNuevoTecnico.reset();
-      renderizarConfiguracion();
+      renderizarAccesos();
       mostrarFeedback(dom.tecnicosFeedback, 'success', `Técnico ${val.datosLimpios.nombre} agregado al equipo.`);
     } catch (err) {
       mostrarFeedback(dom.tecnicosFeedback, 'error', err.message || 'No se pudo guardar el técnico.');
@@ -2309,27 +2929,53 @@ function enlazarEventos() {
   });
 
   dom.listaTecnicosConfig?.addEventListener('click', async (event) => {
+    const sesion = getSesionEfectiva();
     const btnToggle = event.target.closest('[data-toggle-tecnico]');
-    if (!btnToggle) return;
-    const idTec = btnToggle.dataset.toggleTecnico;
-    const nuevaLista = estadoPanel.tecnicos.map((t) =>
-      t.id === idTec
-        ? {
-            ...t,
-            estado: t.estado === ESTADOS_TECNICO.ACTIVO ? ESTADOS_TECNICO.INACTIVO : ESTADOS_TECNICO.ACTIVO
-          }
-        : t
-    );
+    if (btnToggle && tienePermiso(sesion, 'admin_usuarios')) {
+      const idTec = btnToggle.dataset.toggleTecnico;
+      const nuevaLista = estadoPanel.tecnicos.map((t) =>
+        t.id === idTec
+          ? {
+              ...t,
+              estado: t.estado === ESTADOS_TECNICO.ACTIVO ? ESTADOS_TECNICO.INACTIVO : ESTADOS_TECNICO.ACTIVO
+            }
+          : t
+      );
 
-    btnToggle.disabled = true;
-    try {
-      const res = await guardarConfigEquipoTecnico(nuevaLista);
-      estadoPanel.tecnicos = res.tecnicos;
-      renderizarConfiguracion();
-      mostrarFeedback(dom.tecnicosFeedback, 'success', 'Estado del técnico actualizado.');
-    } catch (err) {
-      mostrarFeedback(dom.tecnicosFeedback, 'error', err.message || 'No se pudo actualizar el estado.');
-      btnToggle.disabled = false;
+      btnToggle.disabled = true;
+      try {
+        const res = await guardarConfigEquipoTecnico(nuevaLista);
+        estadoPanel.tecnicos = res.tecnicos;
+        renderizarAccesos();
+        mostrarFeedback(dom.tecnicosFeedback, 'success', 'Estado del técnico actualizado.');
+      } catch (err) {
+        mostrarFeedback(dom.tecnicosFeedback, 'error', err.message || 'No se pudo actualizar el estado.');
+        btnToggle.disabled = false;
+      }
+      return;
+    }
+
+    const btnDelete = event.target.closest('[data-delete-tecnico]');
+    if (btnDelete && tienePermiso(sesion, 'admin_usuarios') && tienePermiso(sesion, 'admin_eliminar')) {
+      const idTec = btnDelete.dataset.deleteTecnico;
+      const tec = estadoPanel.tecnicos.find((t) => t.id === idTec);
+      if (!tec) return;
+      const confirmado = window.confirm(
+        `¿Eliminar definitivamente al técnico ${tec.nombre} (${tec.id})? Los tickets y OTs históricas conservarán su nombre en texto.`
+      );
+      if (!confirmado) return;
+
+      const nuevaLista = estadoPanel.tecnicos.filter((t) => t.id !== idTec);
+      btnDelete.disabled = true;
+      try {
+        const res = await guardarConfigEquipoTecnico(nuevaLista);
+        estadoPanel.tecnicos = res.tecnicos;
+        renderizarAccesos();
+        mostrarFeedback(dom.tecnicosFeedback, 'success', `Técnico ${tec.nombre} eliminado definitivamente.`);
+      } catch (err) {
+        mostrarFeedback(dom.tecnicosFeedback, 'error', err.message || 'No se pudo eliminar el técnico.');
+        btnDelete.disabled = false;
+      }
     }
   });
 
@@ -2456,18 +3102,37 @@ async function inicializarSoporte() {
   capturarElementos();
   enlazarEventos();
 
-  const estadoAdmin = await obtenerEstadoPasswordAdmin();
+  const [estadoAdmin, rolesDisponibles] = await Promise.all([
+    obtenerEstadoPasswordAdmin(),
+    obtenerRolesDisponibles()
+  ]);
+  estadoPanel.roles = rolesDisponibles;
+  poblarSelectorPerfilesAcceso(rolesDisponibles);
+
   if (estadoAdmin.usaClaveEjemplo) {
     dom.hintEjemplo.classList.remove('oculto');
     dom.hintEjemplo.textContent =
       `Clave inicial por defecto: ${estadoAdmin.claveEjemplo}. Puedes personalizarla en Configuración.`;
   }
 
-  if (sessionStorage.getItem(CLAVE_SESION_SOPORTE) === '1') {
-    await iniciarPanelSoporte();
-  } else {
-    dom.inputClave.focus();
+  const sesionGuardada = sessionStorage.getItem(CLAVE_SESION_SOPORTE);
+  if (sesionGuardada) {
+    let sesionParsed = null;
+    if (sesionGuardada === '1') {
+      sesionParsed = crearSesionSuperAdmin();
+    } else {
+      try {
+        sesionParsed = JSON.parse(sesionGuardada);
+      } catch {
+        sesionParsed = null;
+      }
+    }
+    if (sesionParsed && sesionParsed.permisos) {
+      await iniciarPanelSoporte(sesionParsed);
+      return;
+    }
   }
+  dom.inputClave.focus();
 }
 
 document.addEventListener('DOMContentLoaded', inicializarSoporte);

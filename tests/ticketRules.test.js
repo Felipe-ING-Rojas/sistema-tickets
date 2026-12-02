@@ -11,6 +11,7 @@
 
 import {
   ESTADOS_TECNICO,
+  EQUIPO_TECNICO_DEFECTO,
   calcularAlertasEnVivo,
   calcularCargaPorTecnico,
   construirBackupJson,
@@ -18,6 +19,16 @@ import {
   validarDatosTecnico,
   validarEstructuraBackupJson
 } from '../src/core/opsAdminRules.js';
+import {
+  ROLES_DEFECTO,
+  crearMapaPermisos,
+  crearSesionSuperAdmin,
+  generarCodigoRol,
+  obtenerResumenModulosRol,
+  puedeAccederVista,
+  tienePermiso,
+  validarDatosRol
+} from '../src/core/rolesRules.js';
 import {
   ESTADOS_COTIZACION,
   ESTADOS_OT,
@@ -72,6 +83,7 @@ import {
   ZONA_HORARIA_OBJETIVO,
   calcularExtensionPlazo,
   calcularFechasInicialesTicket,
+  calcularMetricasCsat,
   calcularMetricasMensuales,
   clasificarTicketsSoporte,
   esCodigoUsuarioValido,
@@ -90,6 +102,8 @@ import {
   obtenerEtiquetaEstadoTicket,
   obtenerRangoDiaSantiago,
   obtenerRangoMesSantiago,
+  puedeReabrirTicketUsuario,
+  validarCalificacionCsat,
   validarPassword,
   validarRegistroUsuario
 } from '../src/modules/tickets/ticketRules.js';
@@ -805,6 +819,69 @@ export function ejecutarPruebasTicketRules() {
     assertIgual(alertas.sinAsignarCount, 1, 'Detecta 1 ticket pendiente sin asignar');
     assertIgual(alertas.cotizacionesPorVencerCount, 1, 'Detecta 1 cotización próxima a vencer');
     assertIgual(alertas.total, 3, 'Total 3 alertas activas');
+  });
+
+  prueba('Fase 5: Arquitectura de Roles (Súper Admin y permisos granulares por vista)', () => {
+    const superAdmin = crearSesionSuperAdmin();
+    assert(tienePermiso(superAdmin, 'admin_config'), 'Súper Admin tiene acceso a config');
+    assert(tienePermiso(superAdmin, 'admin_eliminar'), 'Súper Admin tiene acceso a eliminación');
+    assert(puedeAccederVista(superAdmin, 'accesos'), 'Súper Admin accede a Usuarios y Permisos');
+    assert(puedeAccederVista(superAdmin, 'configuracion'), 'Súper Admin accede a Configuración');
+
+    const rolComercial = ROLES_DEFECTO.find((r) => r.id === 'ROL-COMERCIAL');
+    const sesionComercial = { tipo: 'rol', id: rolComercial.id, nombre: rolComercial.nombre, permisos: rolComercial.permisos };
+    assert(puedeAccederVista(sesionComercial, 'dashboard'), 'Todos acceden al Dashboard');
+    assert(puedeAccederVista(sesionComercial, 'crm'), 'Comercial accede a CRM');
+    assert(puedeAccederVista(sesionComercial, 'erp', 'cotizaciones'), 'Comercial accede a Cotizaciones');
+    assert(!puedeAccederVista(sesionComercial, 'erp', 'inventario'), 'Comercial NO accede a Inventario');
+    assert(!puedeAccederVista(sesionComercial, 'tickets'), 'Comercial NO accede a Tickets');
+    assert(!puedeAccederVista(sesionComercial, 'configuracion'), 'Comercial NO accede a Configuración');
+    assert(!tienePermiso(sesionComercial, 'admin_eliminar'), 'Comercial NO puede eliminar registros críticos');
+
+    const custom = validarDatosRol({ nombre: 'Auditor Lectura', descripcion: 'Solo consulta' });
+    assert(custom.valido, 'Valida nombre de perfil');
+    const badRol = validarDatosRol({ nombre: '   ' });
+    assert(!badRol.valido, 'Rechaza perfil sin nombre');
+    assertIgual(generarCodigoRol([{ id: 'ROL-002' }]), 'ROL-003', 'Genera código incremental ROL-003');
+    assert(obtenerResumenModulosRol({ permisos: crearMapaPermisos(false, { crm_ver: true }) }).includes('CRM'), 'Resume módulos habilitados');
+    assertIgual(EQUIPO_TECNICO_DEFECTO.length, 0, 'Equipo técnico inicia vacío sin datos de prueba');
+  });
+
+  prueba('Fase 5: Encuesta CSAT, métricas y reapertura de tickets resueltos (tope 48 h)', () => {
+    const ahora = new Date('2026-12-02T15:00:00Z');
+    const ticketReciente = {
+      ticket_id: 'TCK-1',
+      estado: ESTADOS_TICKET.RESUELTO,
+      resuelto_en: '2026-12-01T18:00:00Z'
+    };
+    const ticketAntiguo = {
+      ticket_id: 'TCK-2',
+      estado: ESTADOS_TICKET.RESUELTO,
+      resuelto_en: '2026-11-29T10:00:00Z'
+    };
+    const ticketPendiente = {
+      ticket_id: 'TCK-3',
+      estado: ESTADOS_TICKET.PENDIENTE
+    };
+
+    assert(puedeReabrirTicketUsuario(ticketReciente, ahora), 'Permite reabrir ticket resuelto dentro de 48 h');
+    assert(!puedeReabrirTicketUsuario(ticketAntiguo, ahora), 'Bloquea reapertura pasado 48 h desde cierre');
+    assert(!puedeReabrirTicketUsuario(ticketPendiente, ahora), 'No permite reabrir tickets aún abiertos');
+
+    const badCsat = validarCalificacionCsat({ puntuacion: 6, comentario: 'Excelente' });
+    assert(!badCsat.valido, 'Rechaza calificación fuera de rango 1-5');
+    const okCsat = validarCalificacionCsat({ puntuacion: 5, comentario: 'Muy rápida solución' });
+    assert(okCsat.valido && okCsat.datosLimpios.puntuacion === 5, 'Valida CSAT 5 estrellas');
+
+    const resumen = calcularMetricasCsat([
+      { ticket_id: 'T1', csatPuntuacion: 5 },
+      { ticket_id: 'T2', csatPuntuacion: 4 },
+      { ticket_id: 'T3', csatPuntuacion: 2 },
+      { ticket_id: 'T4' }
+    ]);
+    assertIgual(resumen.totalCalificados, 3, 'Cuenta 3 tickets calificados');
+    assertIgual(resumen.promedioEstrellas, 3.7, 'Calcula promedio 3.7 estrellas');
+    assertIgual(resumen.porcentajeSatisfechos, 67, 'Calcula 67% positivo (>= 4 estrellas)');
   });
 
   const aprobadas = casos.filter((c) => c.ok).length;

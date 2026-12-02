@@ -8,7 +8,7 @@
  * - Modal rápido para crear ticket directamente para un cliente desde su Ficha 360°
  */
 
-import { formatearClp } from '../erp/erpRules.js';
+import { ESTADOS_COTIZACION, formatearClp } from '../erp/erpRules.js';
 import {
   ESTADOS_TICKET,
   obtenerClaveDiaSantiago,
@@ -51,6 +51,9 @@ export function crearControladorCrm({
   onAbrirTicket,
   onAbrirEquipo,
   onAbrirModalClaveUsuario,
+  onToggleEstadoUsuario,
+  onEliminarUsuario,
+  getPermisos,
   onNuevaOtCliente,
   onNuevaCotizacionCliente,
   onEditarOt,
@@ -66,12 +69,31 @@ export function crearControladorCrm({
     filtroEstado: 'todos',
     busquedaUsuarioNombre: '',
     busquedaUsuarioArea: '',
+    filtroUsuarioEstado: 'todos',
     clienteDetalleId: null,
     fichaTab: 'resumen', // 'resumen' | 'equipos' | 'tickets' | 'bitacora'
     modalEditandoCliente: null,
     modalUsuariosSeleccionados: new Set(),
     modalTicketCliente: null
   };
+
+  function puedeCrmEditar() {
+    if (typeof getPermisos !== 'function') return true;
+    const perms = getPermisos();
+    return Boolean(perms?.crm_editar);
+  }
+
+  function puedeGestionarUsuarios() {
+    if (typeof getPermisos !== 'function') return true;
+    const perms = getPermisos();
+    return Boolean(perms?.admin_usuarios);
+  }
+
+  function puedeEliminarRegistros() {
+    if (typeof getPermisos !== 'function') return true;
+    const perms = getPermisos();
+    return Boolean(perms?.admin_eliminar);
+  }
 
   function capturarElementosCrm() {
     crmDom.badgeNavClientes = document.getElementById('badge-nav-usuarios');
@@ -96,6 +118,7 @@ export function crearControladorCrm({
     // Vista Directorio Solicitantes (USR)
     crmDom.buscarUsuarioNombre = document.getElementById('usuarios-buscar-nombre');
     crmDom.buscarUsuarioArea = document.getElementById('usuarios-buscar-area');
+    crmDom.filtroUsuarioEstado = document.getElementById('usuarios-filtro-estado');
     crmDom.feedbackUsuarios = document.getElementById('usuarios-feedback');
     crmDom.listaUsuarios = document.getElementById('lista-usuarios-soporte');
 
@@ -147,13 +170,24 @@ export function crearControladorCrm({
   }
 
   function calcularStatsPorCliente() {
-    const { clientes = [], equipos = [], tickets = [] } = getState();
+    const { clientes = [], equipos = [], tickets = [], cotizaciones = [] } = getState();
     const mapa = {};
     const userToClienteId = new Map();
+    const rutToClienteId = new Map();
 
     for (const cli of clientes) {
       const idCli = cli.id || cli.codigo;
-      mapa[idCli] = { equipos: 0, ticketsAbiertos: 0, ticketsTotales: 0 };
+      mapa[idCli] = {
+        equipos: 0,
+        ticketsAbiertos: 0,
+        ticketsTotales: 0,
+        cotizacionesAprobadasCount: 0,
+        cotizacionesAprobadasTotal: 0,
+        cotizacionesFacturadasTotal: 0
+      };
+      if (cli.rut) {
+        rutToClienteId.set(String(cli.rut).trim().toUpperCase(), idCli);
+      }
       const vinculados = Array.isArray(cli.usuariosVinculados) ? cli.usuariosVinculados : [];
       for (const u of vinculados) {
         const cod = String(u || '').trim().toUpperCase();
@@ -179,6 +213,24 @@ export function crearControladorCrm({
         if (t?.estado === ESTADOS_TICKET.PENDIENTE) {
           mapa[idCli].ticketsAbiertos += 1;
         }
+      }
+    }
+
+    for (const cot of cotizaciones) {
+      const idDirecto = cot?.clienteId && mapa[cot.clienteId] ? cot.clienteId : null;
+      const idPorRut = !idDirecto && cot?.clienteRut
+        ? rutToClienteId.get(String(cot.clienteRut).trim().toUpperCase())
+        : null;
+      const idCli = idDirecto || idPorRut;
+      if (!idCli || !mapa[idCli]) continue;
+
+      const totalBruto = Number(cot?.totalBruto || 0);
+      if (cot.estado === ESTADOS_COTIZACION.APROBADA || cot.estado === ESTADOS_COTIZACION.FACTURADA) {
+        mapa[idCli].cotizacionesAprobadasCount += 1;
+        mapa[idCli].cotizacionesAprobadasTotal += totalBruto;
+      }
+      if (cot.estado === ESTADOS_COTIZACION.FACTURADA) {
+        mapa[idCli].cotizacionesFacturadasTotal += totalBruto;
       }
     }
 
@@ -292,6 +344,10 @@ export function crearControladorCrm({
              <span class="table-sub">${escaparHtml(cli.ubicacion.direccion || cli.ubicacion.referenciaTerreno || '—')}</span>`
           : '<span class="table-sub">Sin ubicación</span>';
 
+        const resumenComercial = st.cotizacionesAprobadasCount > 0
+          ? `<span class="table-sub">💼 ${st.cotizacionesAprobadasCount} aprob./fact. · ${escaparHtml(formatearClp(st.cotizacionesAprobadasTotal))}</span>`
+          : '';
+
         return `
           <tr data-open-cliente="${escaparHtml(idCli)}">
             <td>
@@ -303,6 +359,7 @@ export function crearControladorCrm({
               <div style="display: flex; flex-direction: column; align-items: flex-start; gap: 4px;">
                 <span class="badge badge-crm-servicio">${escaparHtml(cli.tipoServicio)}</span>
                 <span class="badge ${claseEstado}">${escaparHtml(cli.estado)}</span>
+                ${resumenComercial}
               </div>
             </td>
             <td>${ubicacionTxt}</td>
@@ -317,9 +374,11 @@ export function crearControladorCrm({
                 <button type="button" class="btn-action btn-action-extender" data-open-cliente="${escaparHtml(idCli)}">
                   Ficha 360°
                 </button>
-                <button type="button" class="btn-action" data-crm-accion="editar" data-id="${escaparHtml(idCli)}">
-                  Editar
-                </button>
+                ${puedeCrmEditar() ? `
+                  <button type="button" class="btn-action" data-crm-accion="editar" data-id="${escaparHtml(idCli)}">
+                    Editar
+                  </button>
+                ` : ''}
               </div>
             </td>
           </tr>
@@ -335,6 +394,9 @@ export function crearControladorCrm({
 
     const filtroNombre = (crmEstado.busquedaUsuarioNombre || busquedaGlobal).trim().toLowerCase();
     const filtroArea = crmEstado.busquedaUsuarioArea.trim().toLowerCase();
+    const filtroEstadoUsr = crmEstado.filtroUsuarioEstado || 'todos';
+    const permiteGestion = puedeGestionarUsuarios();
+    const permiteEliminar = puedeEliminarRegistros();
 
     const filtrados = usuarios.filter((u) => {
       const cli = mapaUserCliente.get(String(u.user_id || '').trim().toUpperCase());
@@ -345,7 +407,15 @@ export function crearControladorCrm({
         || String(cli?.nombre || '').toLowerCase().includes(filtroNombre);
       const matchArea = !filtroArea
         || String(u.area_trabajo || '').toLowerCase().includes(filtroArea);
-      return matchNombre && matchArea;
+      let matchEstado = true;
+      if (filtroEstadoUsr === 'activos') {
+        matchEstado = !u.deshabilitado;
+      } else if (filtroEstadoUsr === 'deshabilitados') {
+        matchEstado = Boolean(u.deshabilitado);
+      } else if (filtroEstadoUsr === 'sin_empresa') {
+        matchEstado = !cli;
+      }
+      return matchNombre && matchArea && matchEstado;
     });
 
     if (!filtrados.length) {
@@ -365,8 +435,12 @@ export function crearControladorCrm({
       .map((u) => {
         const cod = String(u.user_id || '').trim().toUpperCase();
         const cli = mapaUserCliente.get(cod);
+        const estaDeshabilitado = Boolean(u.deshabilitado);
+        const estadoCuentaBadge = estaDeshabilitado
+          ? '<span class="badge badge-estado-vencido">Deshabilitado</span>'
+          : '<span class="badge badge-estado-resuelto">Habilitado</span>';
         const estadoClave = u.tiene_password
-          ? '<span class="badge badge-estado-resuelto">Contraseña activa</span>'
+          ? '<span class="badge badge-etapa-abierto">Contraseña activa</span>'
           : '<span class="badge badge-estado-pendiente">Sin contraseña</span>';
         const badgeEmpresa = cli
           ? `<button type="button" class="template-chip" data-open-cliente="${escaparHtml(cli.id || cli.codigo)}">🏢 ${escaparHtml(cli.nombre)}</button>`
@@ -376,11 +450,12 @@ export function crearControladorCrm({
           : '';
 
         return `
-          <article class="user-admin-card" data-user-id="${escaparHtml(u.user_id)}">
+          <article class="user-admin-card ${estaDeshabilitado ? 'user-card-disabled' : ''}" data-user-id="${escaparHtml(u.user_id)}">
             <div class="user-admin-info">
               <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
                 <span class="user-code">${escaparHtml(u.user_id)}</span>
                 <span class="user-admin-name">${escaparHtml(u.nombre_apellido)}</span>
+                ${estadoCuentaBadge}
                 ${estadoClave}
                 ${badgeEmpresa}
               </div>
@@ -390,13 +465,34 @@ export function crearControladorCrm({
                 ${ultimaClave}
               </div>
             </div>
-            <button
-              type="button"
-              class="btn-action btn-action-extender"
-              data-reset-user-id="${escaparHtml(u.user_id)}"
-            >
-              Restablecer contraseña
-            </button>
+            <div class="user-admin-actions">
+              ${permiteGestion ? `
+                <button
+                  type="button"
+                  class="btn-action btn-action-extender"
+                  data-reset-user-id="${escaparHtml(u.user_id)}"
+                >
+                  Restablecer clave
+                </button>
+                <button
+                  type="button"
+                  class="btn-action ${estaDeshabilitado ? 'btn-action-resolver' : 'btn-action-rechazar'}"
+                  data-toggle-user-id="${escaparHtml(u.user_id)}"
+                  data-user-disabled="${estaDeshabilitado ? 'true' : 'false'}"
+                >
+                  ${estaDeshabilitado ? 'Habilitar' : 'Deshabilitar'}
+                </button>
+              ` : ''}
+              ${permiteGestion && permiteEliminar ? `
+                <button
+                  type="button"
+                  class="btn-action btn-action-rechazar"
+                  data-delete-user-id="${escaparHtml(u.user_id)}"
+                >
+                  Eliminar
+                </button>
+              ` : ''}
+            </div>
           </article>
         `;
       })
@@ -482,6 +578,12 @@ export function crearControladorCrm({
         })
         .join('');
 
+      const statsCli = calcularStatsPorCliente()[idCli] || {
+        cotizacionesAprobadasCount: 0,
+        cotizacionesAprobadasTotal: 0,
+        cotizacionesFacturadasTotal: 0
+      };
+
       crmDom.drawerBody.innerHTML = `
         <div class="drawer-section">
           <h4>Información de Empresa y Contrato</h4>
@@ -490,11 +592,15 @@ export function crearControladorCrm({
             <div class="drawer-meta-item"><span>Tipo de Servicio</span><strong>${escaparHtml(cliente.tipoServicio || '—')}</strong></div>
             <div class="drawer-meta-item"><span>Estado</span><strong>${escaparHtml(cliente.estado || '—')}</strong></div>
             <div class="drawer-meta-item"><span>Alta CRM</span><strong>${escaparHtml(formatearFechaSantiago(cliente.creadoEn))}</strong></div>
+            <div class="drawer-meta-item"><span>Cotizaciones Aprob./Fact.</span><strong>${statsCli.cotizacionesAprobadasCount} (${escaparHtml(formatearClp(statsCli.cotizacionesAprobadasTotal))})</strong></div>
+            <div class="drawer-meta-item"><span>Total Facturado (CLP)</span><strong>${escaparHtml(formatearClp(statsCli.cotizacionesFacturadasTotal))}</strong></div>
           </div>
           <div class="ticket-actions" style="margin-top: 12px;">
-            <button type="button" class="btn-action" data-crm-accion="editar" data-id="${escaparHtml(idCli)}">
-              Editar Cliente
-            </button>
+            ${puedeCrmEditar() ? `
+              <button type="button" class="btn-action" data-crm-accion="editar" data-id="${escaparHtml(idCli)}">
+                Editar Cliente
+              </button>
+            ` : ''}
             <button type="button" class="btn-action btn-action-extender" data-crm-crear-ticket="${escaparHtml(idCli)}">
               + Crear Ticket para Cliente
             </button>
@@ -1035,6 +1141,10 @@ export function crearControladorCrm({
       crmEstado.busquedaUsuarioArea = e.target.value;
       renderizarDirectorioUsuarios();
     });
+    crmDom.filtroUsuarioEstado?.addEventListener('change', (e) => {
+      crmEstado.filtroUsuarioEstado = e.target.value;
+      renderizarDirectorioUsuarios();
+    });
     crmDom.listaUsuarios?.addEventListener('click', (event) => {
       const btnOpenCli = event.target.closest('[data-open-cliente]');
       if (btnOpenCli) {
@@ -1046,6 +1156,24 @@ export function crearControladorCrm({
         const { usuarios = [] } = getState();
         const usuario = usuarios.find((u) => u.user_id === btnReset.dataset.resetUserId);
         if (usuario) onAbrirModalClaveUsuario(usuario);
+        return;
+      }
+      const btnToggle = event.target.closest('[data-toggle-user-id]');
+      if (btnToggle && typeof onToggleEstadoUsuario === 'function') {
+        const { usuarios = [] } = getState();
+        const usuario = usuarios.find((u) => u.user_id === btnToggle.dataset.toggleUserId);
+        if (usuario) {
+          onToggleEstadoUsuario(usuario, crmDom.feedbackUsuarios);
+        }
+        return;
+      }
+      const btnDelete = event.target.closest('[data-delete-user-id]');
+      if (btnDelete && typeof onEliminarUsuario === 'function') {
+        const { usuarios = [] } = getState();
+        const usuario = usuarios.find((u) => u.user_id === btnDelete.dataset.deleteUserId);
+        if (usuario) {
+          onEliminarUsuario(usuario, crmDom.feedbackUsuarios);
+        }
       }
     });
 
@@ -1337,10 +1465,16 @@ export function crearControladorCrm({
     crmDom.btnCancelarModalTicket?.addEventListener('click', cerrarModalTicketCliente);
   }
 
+  function setSubtab(subtab) {
+    crmEstado.subtab = subtab === 'solicitantes' ? 'solicitantes' : 'empresas';
+    renderizarCrm();
+  }
+
   return {
     capturarElementosCrm,
     enlazarEventosCrm,
     renderizarCrm,
+    setSubtab,
     abrirDrawerCrm,
     cerrarDrawerCrm,
     manejarEscape

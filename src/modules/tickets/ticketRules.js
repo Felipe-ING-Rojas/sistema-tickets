@@ -1107,3 +1107,67 @@ export function generarCsvTickets(tickets = [], opciones = {}) {
   const cuerpo = filas.join('\r\n');
   return incluirBom ? `\uFEFF${cuerpo}` : cuerpo;
 }
+
+/**
+ * Verifica si un ticket resuelto puede ser reabierto por el usuario (dentro de 48 h desde resuelto_en).
+ */
+export function puedeReabrirTicketUsuario(ticket, ahora = new Date()) {
+  if (ticket?.estado !== ESTADOS_TICKET.RESUELTO) {
+    return false;
+  }
+  const ahoraValida = normalizarFecha(ahora, 'ahora');
+  const fechaCierre = normalizarFechaOpcional(ticket?.resuelto_en) ?? normalizarFechaOpcional(ticket?.actualizado_en);
+  if (!fechaCierre) {
+    return false;
+  }
+  const diffMs = ahoraValida.getTime() - fechaCierre.getTime();
+  return diffMs >= 0 && diffMs <= HORAS_LIMITE_MAXIMO * MS_POR_HORA;
+}
+
+/**
+ * Valida la encuesta rápida CSAT (1 a 5 estrellas + comentario opcional).
+ */
+export function validarCalificacionCsat({ puntuacion, comentario = '' } = {}) {
+  const est = Math.round(Number(puntuacion));
+  if (!Number.isFinite(est) || est < 1 || est > 5) {
+    return {
+      valido: false,
+      errores: ['Selecciona una calificación entre 1 y 5 estrellas.'],
+      datosLimpios: null
+    };
+  }
+  return {
+    valido: true,
+    errores: [],
+    datosLimpios: {
+      puntuacion: est,
+      comentario: String(comentario || '').trim().slice(0, 500)
+    }
+  };
+}
+
+/**
+ * Calcula métricas globales de satisfacción CSAT sobre los tickets calificados.
+ */
+export function calcularMetricasCsat(tickets = []) {
+  let suma = 0;
+  let totalCalificados = 0;
+  let satisfechos = 0;
+
+  for (const t of tickets) {
+    const score = Number(t?.csatPuntuacion);
+    if (Number.isFinite(score) && score >= 1 && score <= 5) {
+      suma += score;
+      totalCalificados += 1;
+      if (score >= 4) {
+        satisfechos += 1;
+      }
+    }
+  }
+
+  return {
+    totalCalificados,
+    promedioEstrellas: totalCalificados > 0 ? Number((suma / totalCalificados).toFixed(1)) : null,
+    porcentajeSatisfechos: totalCalificados > 0 ? Math.round((satisfechos / totalCalificados) * 100) : null
+  };
+}

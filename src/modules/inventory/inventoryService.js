@@ -342,3 +342,38 @@ export async function registrarEventoTicketEnEquipo(
   guardarEquiposLocales(actuales);
   return { registrado: true, modo: 'local' };
 }
+
+/**
+ * Registra una observación de mantenimiento preventivo en la Hoja de Vida del equipo.
+ */
+export async function registrarMantenimientoPreventivo({ equipo, observacion }) {
+  const idEq = equipo?.id || equipo?.codigo;
+  const obs = typeof observacion === 'string' ? observacion.trim() : '';
+  if (!idEq) {
+    throw new Error('Equipo inválido.');
+  }
+  if (!obs) {
+    throw new Error('Ingresa el detalle del mantenimiento preventivo.');
+  }
+
+  const ahora = new Date();
+  const contexto = await obtenerContextoDatos();
+  const convertir = contexto.modo === 'firebase'
+    ? (d) => contexto.firestore.Timestamp.fromDate(d)
+    : (d) => d.toISOString();
+
+  const historialActual = Array.isArray(equipo.historial) ? [...equipo.historial] : [];
+  historialActual.push({
+    fecha: ahora.toISOString(),
+    tipo: 'mantenimiento',
+    detalle: `[Mantenimiento Preventivo] ${obs}`,
+    usuarioCodigo: equipo.asignadoA?.codigoUsuario || null,
+    usuarioNombre: 'Soporte / Técnico',
+    ticketId: null
+  });
+
+  return aplicarActualizacionEquipo(idEq, {
+    historial: historialActual,
+    actualizadoEn: convertir(ahora)
+  });
+}

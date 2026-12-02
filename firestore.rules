@@ -10,10 +10,13 @@ rules_version = '2';
 //   - area_trabajo: string (1..120)
 //   - password_hash: string (optional, 1..128)
 //   - password_salt: string (optional, 1..128)
+//   - password_actualizada_en: timestamp | null (optional)
+//   - deshabilitado: bool (optional)
+//   - tiene_password: bool (optional)
 //   - creado_en: timestamp (immutable)
 //   - actualizado_en: timestamp
 //
-// Collection: configuracion/{docId} ('admin' | 'empresa' | 'equipo')
+// Collection: configuracion/{docId} ('admin' | 'empresa' | 'equipo' | 'roles')
 //   Doc 'admin':
 //     - password_hash: string (1..128)
 //     - password_salt: string (1..128)
@@ -30,6 +33,9 @@ rules_version = '2';
 //     - actualizadoEn: timestamp
 //   Doc 'equipo':
 //     - tecnicos: list (<= 100 items { id (1..30), nombre (1..120), especialidad (1..120), estado ('Activo' | 'Inactivo') })
+//     - actualizadoEn: timestamp
+//   Doc 'roles':
+//     - roles: list (<= 40 items { id (1..40), nombre (1..120), descripcion (0..300), activo (bool), password_hash (0..128), password_salt (0..128), permisos (map con claves permitidas) })
 //     - actualizadoEn: timestamp
 //
 // Collection: tickets/{ticketId}
@@ -353,6 +359,74 @@ service cloud.firestore {
         && data.actualizadoEn is timestamp;
     }
 
+    function esRolItemValido(rol) {
+      return rol is map
+        && rol.keys().hasAll(['id', 'nombre', 'descripcion', 'activo', 'password_hash', 'password_salt', 'permisos'])
+        && rol.keys().hasOnly(['id', 'nombre', 'descripcion', 'activo', 'password_hash', 'password_salt', 'permisos'])
+        && esTextoNoVacio(rol.id, 40)
+        && esTextoNoVacio(rol.nombre, 120)
+        && rol.descripcion is string && rol.descripcion.size() <= 300
+        && rol.activo is bool
+        && rol.password_hash is string && rol.password_hash.size() <= 128
+        && rol.password_salt is string && rol.password_salt.size() <= 128
+        && rol.permisos is map
+        && rol.permisos.keys().hasOnly([
+          'tickets_ver',
+          'tickets_gestionar',
+          'crm_ver',
+          'crm_editar',
+          'erp_inventario',
+          'erp_ot',
+          'erp_cotizaciones',
+          'admin_usuarios',
+          'admin_eliminar',
+          'admin_config'
+        ]);
+    }
+
+    function esRolesConfigValido(data) {
+      return data.keys().hasAll(['roles', 'actualizadoEn'])
+        && data.keys().hasOnly(['roles', 'actualizadoEn'])
+        && data.roles is list
+        && data.roles.size() <= 40
+        && (data.roles.size() == 0 || esRolItemValido(data.roles[0]))
+        && (data.roles.size() == 0 || esRolItemValido(data.roles[data.roles.size() - 1]))
+        && data.actualizadoEn is timestamp;
+    }
+
+    function esUsuarioValido(data, userId) {
+      return esCodigoUsuarioValido(userId)
+        && data.keys().hasAll([
+          'user_id',
+          'nombre_apellido',
+          'area_trabajo',
+          'creado_en',
+          'actualizado_en'
+        ])
+        && data.keys().hasOnly([
+          'user_id',
+          'nombre_apellido',
+          'area_trabajo',
+          'password_hash',
+          'password_salt',
+          'password_actualizada_en',
+          'deshabilitado',
+          'tiene_password',
+          'creado_en',
+          'actualizado_en'
+        ])
+        && data.user_id == userId
+        && esTextoNoVacio(data.nombre_apellido, 120)
+        && esTextoNoVacio(data.area_trabajo, 120)
+        && (!('password_hash' in data) || esTextoNoVacio(data.password_hash, 128))
+        && (!('password_salt' in data) || esTextoNoVacio(data.password_salt, 128))
+        && (!('password_actualizada_en' in data) || data.password_actualizada_en == null || data.password_actualizada_en is timestamp)
+        && (!('deshabilitado' in data) || data.deshabilitado is bool)
+        && (!('tiene_password' in data) || data.tiene_password is bool)
+        && data.creado_en is timestamp
+        && data.actualizado_en is timestamp;
+    }
+
     function esCodigoOtValido(codigo) {
       return esTextoNoVacio(codigo, 30)
         && codigo.matches('^OT-[0-9]{4,}$');
@@ -524,26 +598,16 @@ service cloud.firestore {
     match /usuarios/{userId} {
       allow read: if true;
 
-      allow create: if esCodigoUsuarioValido(userId)
-        && request.resource.data.user_id == userId
-        && esTextoNoVacio(request.resource.data.nombre_apellido, 120)
-        && esTextoNoVacio(request.resource.data.area_trabajo, 120)
-        && request.resource.data.creado_en is timestamp
-        && request.resource.data.actualizado_en is timestamp;
+      allow create: if esUsuarioValido(request.resource.data, userId);
 
-      allow update: if esCodigoUsuarioValido(userId)
+      allow update: if esUsuarioValido(request.resource.data, userId)
         && request.resource.data.user_id == resource.data.user_id
-        && request.resource.data.creado_en == resource.data.creado_en
-        && esTextoNoVacio(request.resource.data.nombre_apellido, 120)
-        && esTextoNoVacio(request.resource.data.area_trabajo, 120)
-        && (!('password_hash' in request.resource.data) || esTextoNoVacio(request.resource.data.password_hash, 128))
-        && (!('password_salt' in request.resource.data) || esTextoNoVacio(request.resource.data.password_salt, 128))
-        && request.resource.data.actualizado_en is timestamp;
+        && request.resource.data.creado_en == resource.data.creado_en;
 
-      allow delete: if false;
+      allow delete: if true;
     }
 
-    // Configuración de contraseña de administración, empresa emisora y equipo técnico
+    // Configuración de contraseña de administración, empresa emisora, equipo técnico y roles
     match /configuracion/{docId} {
       allow read: if true;
 
@@ -558,6 +622,9 @@ service cloud.firestore {
       ) || (
         docId == 'equipo'
         && esEquipoTecnicoConfigValido(request.resource.data)
+      ) || (
+        docId == 'roles'
+        && esRolesConfigValido(request.resource.data)
       );
 
       allow delete: if false;

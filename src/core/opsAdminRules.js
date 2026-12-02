@@ -20,14 +20,7 @@ export const ESTADOS_TECNICO = Object.freeze({
 
 export const ESTADOS_TECNICO_VALIDOS = Object.freeze(Object.values(ESTADOS_TECNICO));
 
-export const EQUIPO_TECNICO_DEFECTO = Object.freeze([
-  {
-    id: 'TEC-0001',
-    nombre: 'Adolfo Rojas',
-    especialidad: 'Soporte TI & Infraestructura',
-    estado: ESTADOS_TECNICO.ACTIVO
-  }
-]);
+export const EQUIPO_TECNICO_DEFECTO = Object.freeze([]);
 
 export function generarCodigoTecnico(tecnicos = []) {
   let maxNum = 0;

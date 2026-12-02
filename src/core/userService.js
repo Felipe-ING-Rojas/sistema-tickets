@@ -62,6 +62,7 @@ function sanitizarUsuarioParaUI(usuario) {
     user_id: usuario.user_id,
     nombre_apellido: usuario.nombre_apellido,
     area_trabajo: usuario.area_trabajo,
+    deshabilitado: Boolean(usuario.deshabilitado),
     creado_en: usuario.creado_en || null,
     actualizado_en: usuario.actualizado_en || null,
     password_actualizada_en: usuario.password_actualizada_en || null,
@@ -267,6 +268,9 @@ export async function iniciarSesionUsuario({ identificador, password }) {
   if (!usuario) {
     throw new Error('No se encontró un usuario registrado con ese código o nombre.');
   }
+  if (usuario.deshabilitado) {
+    throw new Error('Tu cuenta se encuentra suspendida o deshabilitada. Contacta al Administrador.');
+  }
 
   if (!usuario.password_hash || !usuario.password_salt) {
     throw new Error(
@@ -376,6 +380,142 @@ export async function actualizarPasswordUsuarioPorAdmin({ user_id, nueva_passwor
   };
   guardarUsuariosLocalesMapa(mapa);
   return { modo: 'local', enColaOffline: false };
+}
+
+/**
+ * Habilita o deshabilita un usuario solicitante (`USR-XXXXXX`).
+ */
+export async function cambiarEstadoUsuarioPorAdmin({ user_id, deshabilitado }) {
+  if (!esCodigoUsuarioValido(user_id)) {
+    throw new Error('Código de usuario inválido.');
+  }
+  const flag = Boolean(deshabilitado);
+  const ahora = new Date();
+  const contexto = await obtenerContextoDatos();
+
+  if (contexto.modo === 'firebase') {
+    const { doc, updateDoc, Timestamp } = contexto.firestore;
+    const refUsuario = doc(contexto.db, COLECCIONES.USUARIOS, user_id);
+    const res = await resolverEscrituraConSoporteOffline(
+      updateDoc(refUsuario, {
+        deshabilitado: flag,
+        actualizado_en: Timestamp.fromDate(ahora)
+      })
+    );
+    return { modo: 'firebase', enColaOffline: res.enColaOffline };
+  }
+
+  const mapa = leerUsuariosLocalesMapa();
+  if (!mapa[user_id]) {
+    throw new Error(`No se encontró el usuario ${user_id}.`);
+  }
+  mapa[user_id] = {
+    ...mapa[user_id],
+    deshabilitado: flag,
+    actualizado_en: ahora.toISOString()
+  };
+  guardarUsuariosLocalesMapa(mapa);
+  return { modo: 'local', enColaOffline: false };
+}
+
+/**
+ * Elimina definitivamente un usuario solicitante (`USR-XXXXXX`).
+ */
+export async function eliminarUsuarioPorAdmin(user_id) {
+  if (!esCodigoUsuarioValido(user_id)) {
+    throw new Error('Código de usuario inválido.');
+  }
+  const contexto = await obtenerContextoDatos();
+
+  if (contexto.modo === 'firebase') {
+    const { doc, deleteDoc } = contexto.firestore;
+    const refUsuario = doc(contexto.db, COLECCIONES.USUARIOS, user_id);
+    const res = await resolverEscrituraConSoporteOffline(deleteDoc(refUsuario));
+    return { modo: 'firebase', enColaOffline: res.enColaOffline };
+  }
+
+  const mapa = leerUsuariosLocalesMapa();
+  if (!mapa[user_id]) {
+    throw new Error(`No se encontró el usuario ${user_id}.`);
+  }
+  delete mapa[user_id];
+  guardarUsuariosLocalesMapa(mapa);
+  return { modo: 'local', enColaOffline: false };
+}
+
+/**
+ * Permite al usuario recuperar su código `USR-XXXXXX` ingresando Nombre/Apellido y Área de trabajo.
+ */
+export async function recuperarCodigoUsuario({ nombre_apellido, area_trabajo }) {
+  const nombreObj = String(nombre_apellido || '').trim().toLowerCase();
+  const areaObj = String(area_trabajo || '').trim().toLowerCase();
+  if (!nombreObj || !areaObj) {
+    throw new Error('Ingresa tu Nombre y Apellido junto con tu Área de trabajo para buscar tu código.');
+  }
+
+  const contexto = await obtenerContextoDatos();
+  let lista = [];
+
+  if (contexto.modo === 'firebase') {
+    const { collection, getDocs } = contexto.firestore;
+    const snap = await getDocs(collection(contexto.db, COLECCIONES.USUARIOS));
+    lista = snap.docs.map((d) => d.data({ serverTimestamps: 'estimate' }));
+  } else {
+    lista = Object.values(leerUsuariosLocalesMapa());
+  }
+
+  const coincidencia = lista.find(
+    (u) =>
+      String(u?.nombre_apellido || '').trim().toLowerCase() === nombreObj &&
+      String(u?.area_trabajo || '').trim().toLowerCase() === areaObj
+  );
+
+  if (!coincidencia) {
+    throw new Error('No se encontró un usuario registrado con ese Nombre y Área de trabajo.');
+  }
+  if (coincidencia.deshabilitado) {
+    throw new Error('La cuenta encontrada se encuentra suspendida. Contacta al Administrador.');
+  }
+
+  return {
+    user_id: coincidencia.user_id,
+    nombre_apellido: coincidencia.nombre_apellido,
+    area_trabajo: coincidencia.area_trabajo
+  };
+}
+
+/**
+ * Escucha en tiempo real el estado (habilitado/suspendido) del usuario autenticado en el portal.
+ */
+export async function escucharPerfilUsuario(userId, onData, onError) {
+  if (!esCodigoUsuarioValido(userId)) {
+    return () => {};
+  }
+  const contexto = await obtenerContextoDatos();
+
+  if (contexto.modo === 'firebase') {
+    const { doc, onSnapshot } = contexto.firestore;
+    const refUsuario = doc(contexto.db, COLECCIONES.USUARIOS, userId);
+    return onSnapshot(
+      refUsuario,
+      { includeMetadataChanges: true },
+      (snap) => {
+        const data = snap.exists() ? sanitizarUsuarioParaUI(snap.data({ serverTimestamps: 'estimate' })) : null;
+        onData({ usuario: data, existe: snap.exists() });
+      },
+      (err) => {
+        if (typeof onError === 'function') onError(err);
+      }
+    );
+  }
+
+  const emitirLocal = () => {
+    const mapa = leerUsuariosLocalesMapa();
+    const raw = mapa[userId] || null;
+    onData({ usuario: sanitizarUsuarioParaUI(raw), existe: Boolean(raw) });
+  };
+  emitirLocal();
+  return suscribirCambioLocal(EVENTO_USUARIOS_LOCALES, emitirLocal);
 }
 
 async function leerConfigAdmin() {

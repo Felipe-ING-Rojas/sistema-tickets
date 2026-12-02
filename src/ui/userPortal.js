@@ -8,9 +8,11 @@
 import { obtenerContextoDatos } from '../core/firebaseClient.js';
 import {
   cerrarSesionUsuario,
+  escucharPerfilUsuario,
   iniciarSesionUsuario,
   obtenerPerfilLocal,
   obtenerSesionActivaUsuario,
+  recuperarCodigoUsuario,
   registrarUsuarioInicial
 } from '../core/userService.js';
 import { formatearResumenEquipo } from '../modules/inventory/inventoryRules.js';
@@ -21,9 +23,17 @@ import {
   evaluarEstadoPlazoTicket,
   normalizarFechaOpcional,
   obtenerEtapaOperativaTicket,
-  obtenerEtiquetaEstadoTicket
+  obtenerEtiquetaEstadoTicket,
+  puedeReabrirTicketUsuario
 } from '../modules/tickets/ticketRules.js';
-import { crearTicket, escucharTicketsUsuario } from '../modules/tickets/ticketService.js';
+import {
+  agregarComentarioUsuario,
+  calificarTicketCsat,
+  crearTicket,
+  escucharTicketsUsuario,
+  obtenerLineaTiempoTicket,
+  reabrirTicketUsuario
+} from '../modules/tickets/ticketService.js';
 
 const FORMATEADOR_FECHA_CL = new Intl.DateTimeFormat('es-CL', {
   timeZone: ZONA_HORARIA_OBJETIVO,
@@ -44,13 +54,18 @@ const ETIQUETAS_PRIORIDAD = Object.freeze({
 
 const estadoUI = {
   perfil: null,
+  cuentaDeshabilitada: false,
   tickets: [],
   equipos: [],
   filtroEstado: 'todos',
+  busquedaHistorial: '',
+  csatBorradorPorTicket: {},
+  reabrirAbiertoPorTicket: new Set(),
   modoDatos: 'local',
   metadata: { fromCache: false, hasPendingWrites: false },
   desuscribirListener: null,
-  desuscribirEquipos: null
+  desuscribirEquipos: null,
+  desuscribirPerfil: null
 };
 
 const dom = {};
@@ -74,6 +89,12 @@ function capturarElementos() {
   dom.inputLoginPassword = document.getElementById('login-password');
   dom.btnLogin = document.getElementById('btn-login');
   dom.feedbackLogin = document.getElementById('login-feedback');
+  dom.btnToggleRecuperarUsr = document.getElementById('btn-toggle-recuperar-usr');
+  dom.panelRecuperarUsr = document.getElementById('panel-recuperar-usr');
+  dom.recNombre = document.getElementById('rec-nombre');
+  dom.recArea = document.getElementById('rec-area');
+  dom.btnRecuperarUsr = document.getElementById('btn-recuperar-usr');
+  dom.recuperarFeedback = document.getElementById('recuperar-feedback');
 
   dom.codigoUsuario = document.getElementById('ui-user-code');
   dom.nombreUsuario = document.getElementById('ui-user-name');
@@ -84,6 +105,7 @@ function capturarElementos() {
   dom.textoConexion = document.getElementById('ui-conn-text');
   dom.bannerConfig = document.getElementById('banner-config');
   dom.bannerConfigTexto = document.getElementById('banner-config-texto');
+  dom.bannerCuentaSuspendida = document.getElementById('banner-cuenta-suspendida');
 
   dom.formTicket = document.getElementById('form-ticket');
   dom.inputAsunto = document.getElementById('ticket-asunto');
@@ -95,6 +117,7 @@ function capturarElementos() {
   dom.equiposResumen = document.getElementById('equipos-usuario-resumen');
   dom.listaEquiposUsuario = document.getElementById('lista-equipos-usuario');
 
+  dom.historialBuscar = document.getElementById('historial-buscar');
   dom.filtrosContainer = document.getElementById('historial-filtros');
   dom.listaTickets = document.getElementById('historial-lista');
   dom.contadorHistorial = document.getElementById('historial-resumen');
@@ -274,16 +297,24 @@ function renderizarFiltros() {
 function renderizarHistorial() {
   renderizarFiltros();
 
-  const filtrados = estadoUI.filtroEstado === 'todos'
-    ? estadoUI.tickets
-    : estadoUI.tickets.filter((t) => t.estado === estadoUI.filtroEstado);
+  const texto = estadoUI.busquedaHistorial.trim().toLowerCase();
+  const filtrados = estadoUI.tickets.filter((t) => {
+    if (estadoUI.filtroEstado !== 'todos' && t.estado !== estadoUI.filtroEstado) {
+      return false;
+    }
+    if (texto) {
+      const pajar = `${t.ticket_id || ''} ${t.titulo || ''} ${t.descripcion || ''}`.toLowerCase();
+      if (!pajar.includes(texto)) return false;
+    }
+    return true;
+  });
 
   dom.contadorHistorial.textContent = `${estadoUI.tickets.length} ticket(s) registrados bajo ${estadoUI.perfil.user_id}`;
 
   if (filtrados.length === 0) {
     const mensajeVacio = estadoUI.tickets.length === 0
       ? 'Aún no has enviado tickets. Usa el formulario para crear tu primera solicitud.'
-      : 'No hay tickets con el filtro seleccionado.';
+      : 'No hay tickets con el filtro o búsqueda aplicada.';
     dom.listaTickets.innerHTML = `
       <div class="empty-state">
         <strong>Sin tickets para mostrar</strong>
@@ -332,6 +363,78 @@ function renderizarHistorial() {
           </div>`
         : '';
 
+      const timeline = obtenerLineaTiempoTicket(ticket).filter((ev) => ev.tipo !== 'creacion');
+      const ultimosEventos = timeline.slice(-3);
+      const bloqueEventos = ultimosEventos.length
+        ? `<div class="user-ticket-events">
+            ${ultimosEventos
+              .map(
+                (ev) => `
+              <div class="user-ticket-event-row">
+                <strong>${escaparHtml(ev.autor || 'Soporte')}</strong> (${escaparHtml(formatearFechaSantiago(ev.fecha))}): ${escaparHtml(ev.detalle)}
+              </div>
+            `
+              )
+              .join('')}
+          </div>`
+        : '';
+
+      const bloqueRespuestaUsuario = estadoBase === ESTADOS_TICKET.PENDIENTE && !estadoUI.cuentaDeshabilitada
+        ? `<form class="user-reply-row" data-reply-form="${escaparHtml(ticket.ticket_id)}">
+            <input type="text" maxlength="1000" placeholder="Agregar comentario o aclaración a soporte..." required>
+            <button type="submit" class="btn-secondary" style="padding: 7px 12px; font-size: 0.8rem;">Enviar respuesta</button>
+          </form>`
+        : '';
+
+      let bloqueCsatYReapertura = '';
+      if (estadoBase === ESTADOS_TICKET.RESUELTO) {
+        const puntuacionGuardada = Number(ticket.csatPuntuacion || 0);
+        const csatHtml = puntuacionGuardada >= 1
+          ? `<div class="csat-box">
+              <span style="font-size: 0.8rem; font-weight: 600; color: #166534;">
+                Satisfacción enviada: ${'★'.repeat(puntuacionGuardada)}${'☆'.repeat(5 - puntuacionGuardada)} (${puntuacionGuardada}/5)
+              </span>
+              ${ticket.csatComentario ? `<span class="field-hint">"${escaparHtml(ticket.csatComentario)}"</span>` : ''}
+            </div>`
+          : (() => {
+              const sel = Number(estadoUI.csatBorradorPorTicket[ticket.ticket_id] || 0);
+              const estrellas = [1, 2, 3, 4, 5]
+                .map(
+                  (n) =>
+                    `<button type="button" class="csat-star-btn ${sel >= n ? 'activa' : ''}" data-csat-star="${n}" data-ticket-id="${escaparHtml(ticket.ticket_id)}" aria-label="${n} estrellas">★</button>`
+                )
+                .join('');
+              return `
+                <div class="csat-box">
+                  <span style="font-size: 0.78rem; font-weight: 600;">¿Cómo calificarías la atención de este ticket?</span>
+                  <div class="csat-stars-row">${estrellas}</div>
+                  <div class="user-reply-row" style="margin-top: 2px;">
+                    <input type="text" data-csat-comment="${escaparHtml(ticket.ticket_id)}" maxlength="500" placeholder="Comentario opcional de conformidad...">
+                    <button type="button" class="btn-primary" style="padding: 7px 12px; font-size: 0.8rem;" data-csat-submit="${escaparHtml(ticket.ticket_id)}">Enviar calificación</button>
+                  </div>
+                </div>
+              `;
+            })();
+
+        const puedeReabrir = !estadoUI.cuentaDeshabilitada && puedeReabrirTicketUsuario(ticket, ahora);
+        const abiertoReabrir = estadoUI.reabrirAbiertoPorTicket.has(ticket.ticket_id);
+        const reaperturaHtml = puedeReabrir
+          ? `<div style="margin-top: 8px;">
+              <button type="button" class="btn-secondary" style="padding: 6px 11px; font-size: 0.78rem;" data-reabrir-toggle="${escaparHtml(ticket.ticket_id)}">
+                No se resolvió / Reabrir ticket
+              </button>
+              ${abiertoReabrir ? `
+                <form class="user-reopen-row" data-reabrir-form="${escaparHtml(ticket.ticket_id)}">
+                  <input type="text" maxlength="500" placeholder="Motivo obligatorio para reabrir el ticket..." required>
+                  <button type="submit" class="btn-primary" style="padding: 7px 12px; font-size: 0.8rem; background: #dc2626;">Confirmar reapertura</button>
+                </form>
+              ` : ''}
+            </div>`
+          : '';
+
+        bloqueCsatYReapertura = csatHtml + reaperturaHtml;
+      }
+
       return `
         <article class="ticket-card" data-ticket-id="${escaparHtml(ticket.ticket_id)}">
           <div class="ticket-top">
@@ -352,12 +455,32 @@ function renderizarHistorial() {
             <span><strong>Creado:</strong> ${escaparHtml(formatearFechaSantiago(ticket.creado_en))}</span>
             ${estadoBase === ESTADOS_TICKET.PENDIENTE ? `<span><strong>Vence:</strong> ${escaparHtml(formatearFechaSantiago(ticket.vence_en))}</span>` : ''}
             <span><strong>Área:</strong> ${escaparHtml(ticket.area_trabajo || estadoUI.perfil.area_trabajo)}</span>
+            ${ticket.tecnicoAsignado ? `<span><strong>Técnico:</strong> ${escaparHtml(ticket.tecnicoAsignado)}</span>` : ''}
           </div>
           ${bloqueResolucion}
+          ${bloqueEventos}
+          ${bloqueRespuestaUsuario}
+          ${bloqueCsatYReapertura}
         </article>
       `;
     })
     .join('');
+}
+
+function aplicarEstadoCuentaUsuario(deshabilitado) {
+  estadoUI.cuentaDeshabilitada = Boolean(deshabilitado);
+  if (estadoUI.perfil) {
+    estadoUI.perfil.deshabilitado = estadoUI.cuentaDeshabilitada;
+  }
+  if (dom.bannerCuentaSuspendida) {
+    dom.bannerCuentaSuspendida.classList.toggle('oculto', !estadoUI.cuentaDeshabilitada);
+  }
+  if (dom.btnCrearTicket) {
+    dom.btnCrearTicket.disabled = estadoUI.cuentaDeshabilitada;
+  }
+  if (dom.inputAsunto) dom.inputAsunto.disabled = estadoUI.cuentaDeshabilitada;
+  if (dom.inputDescripcion) dom.inputDescripcion.disabled = estadoUI.cuentaDeshabilitada;
+  renderizarHistorial();
 }
 
 async function iniciarListenersUsuario(userId) {
@@ -369,6 +492,24 @@ async function iniciarListenersUsuario(userId) {
     estadoUI.desuscribirEquipos();
     estadoUI.desuscribirEquipos = null;
   }
+  if (typeof estadoUI.desuscribirPerfil === 'function') {
+    estadoUI.desuscribirPerfil();
+    estadoUI.desuscribirPerfil = null;
+  }
+
+  estadoUI.desuscribirPerfil = await escucharPerfilUsuario(
+    userId,
+    ({ usuario, existe }) => {
+      if (existe && usuario?.deshabilitado) {
+        aplicarEstadoCuentaUsuario(true);
+      } else {
+        aplicarEstadoCuentaUsuario(false);
+      }
+    },
+    (error) => {
+      console.error('[Vista Usuario] Error en listener de perfil:', error);
+    }
+  );
 
   estadoUI.desuscribirListener = await escucharTicketsUsuario(
     userId,
@@ -436,7 +577,12 @@ function mostrarPantallaAcceso() {
     estadoUI.desuscribirEquipos();
     estadoUI.desuscribirEquipos = null;
   }
+  if (typeof estadoUI.desuscribirPerfil === 'function') {
+    estadoUI.desuscribirPerfil();
+    estadoUI.desuscribirPerfil = null;
+  }
   estadoUI.perfil = null;
+  estadoUI.cuentaDeshabilitada = false;
   estadoUI.tickets = [];
   estadoUI.equipos = [];
 
@@ -608,6 +754,130 @@ function enlazarEventos() {
     if (!boton) return;
     estadoUI.filtroEstado = boton.dataset.filtro;
     renderizarHistorial();
+  });
+
+  dom.historialBuscar?.addEventListener('input', (event) => {
+    estadoUI.busquedaHistorial = event.target.value;
+    renderizarHistorial();
+  });
+
+  dom.btnToggleRecuperarUsr?.addEventListener('click', () => {
+    dom.panelRecuperarUsr?.classList.toggle('oculto');
+    mostrarFeedback(dom.recuperarFeedback, '', '');
+  });
+
+  dom.btnRecuperarUsr?.addEventListener('click', async () => {
+    mostrarFeedback(dom.recuperarFeedback, '', '');
+    dom.btnRecuperarUsr.disabled = true;
+    try {
+      const encontrado = await recuperarCodigoUsuario({
+        nombre_apellido: dom.recNombre.value,
+        area_trabajo: dom.recArea.value
+      });
+      dom.inputLoginIdentificador.value = encontrado.user_id;
+      mostrarFeedback(
+        dom.recuperarFeedback,
+        'success',
+        `Tu código único es ${encontrado.user_id} (ya lo completamos arriba para que ingreses tu contraseña).`
+      );
+    } catch (err) {
+      mostrarFeedback(dom.recuperarFeedback, 'error', err.message || 'No se pudo recuperar el código.');
+    } finally {
+      dom.btnRecuperarUsr.disabled = false;
+    }
+  });
+
+  dom.listaTickets.addEventListener('click', async (event) => {
+    const starBtn = event.target.closest('[data-csat-star][data-ticket-id]');
+    if (starBtn) {
+      estadoUI.csatBorradorPorTicket[starBtn.dataset.ticketId] = Number(starBtn.dataset.csatStar);
+      renderizarHistorial();
+      return;
+    }
+
+    const csatSubmit = event.target.closest('[data-csat-submit]');
+    if (csatSubmit) {
+      const ticketId = csatSubmit.dataset.csatSubmit;
+      const ticket = estadoUI.tickets.find((t) => t.ticket_id === ticketId);
+      if (!ticket) return;
+      const puntuacion = estadoUI.csatBorradorPorTicket[ticketId] || 0;
+      const commentInput = dom.listaTickets.querySelector(`[data-csat-comment="${CSS.escape(ticketId)}"]`);
+      csatSubmit.disabled = true;
+      try {
+        await calificarTicketCsat({
+          ticket,
+          puntuacion,
+          comentario: commentInput?.value || ''
+        });
+        mostrarFeedback(dom.feedbackTicket, 'success', `¡Gracias! Calificaste ${ticketId} con ${puntuacion}/5 estrellas.`);
+      } catch (err) {
+        mostrarFeedback(dom.feedbackTicket, 'error', err.message || 'No se pudo enviar la calificación.');
+        csatSubmit.disabled = false;
+      }
+      return;
+    }
+
+    const toggleReabrir = event.target.closest('[data-reabrir-toggle]');
+    if (toggleReabrir) {
+      const ticketId = toggleReabrir.dataset.reabrirToggle;
+      if (estadoUI.reabrirAbiertoPorTicket.has(ticketId)) {
+        estadoUI.reabrirAbiertoPorTicket.delete(ticketId);
+      } else {
+        estadoUI.reabrirAbiertoPorTicket.add(ticketId);
+      }
+      renderizarHistorial();
+    }
+  });
+
+  dom.listaTickets.addEventListener('submit', async (event) => {
+    const replyForm = event.target.closest('[data-reply-form]');
+    if (replyForm) {
+      event.preventDefault();
+      const ticketId = replyForm.dataset.replyForm;
+      const ticket = estadoUI.tickets.find((t) => t.ticket_id === ticketId);
+      const input = replyForm.querySelector('input');
+      if (!ticket || !input) return;
+      const btn = replyForm.querySelector('button[type="submit"]');
+      if (btn) btn.disabled = true;
+      try {
+        await agregarComentarioUsuario({
+          ticket,
+          comentario: input.value,
+          autor: estadoUI.perfil?.nombre_apellido || 'Cliente'
+        });
+        input.value = '';
+        mostrarFeedback(dom.feedbackTicket, 'success', `Comentario agregado en ${ticketId}.`);
+      } catch (err) {
+        mostrarFeedback(dom.feedbackTicket, 'error', err.message || 'No se pudo enviar tu respuesta.');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+      return;
+    }
+
+    const reopenForm = event.target.closest('[data-reabrir-form]');
+    if (reopenForm) {
+      event.preventDefault();
+      const ticketId = reopenForm.dataset.reabrirForm;
+      const ticket = estadoUI.tickets.find((t) => t.ticket_id === ticketId);
+      const input = reopenForm.querySelector('input');
+      if (!ticket || !input) return;
+      const btn = reopenForm.querySelector('button[type="submit"]');
+      if (btn) btn.disabled = true;
+      try {
+        await reabrirTicketUsuario({
+          ticket,
+          motivo: input.value,
+          autor: estadoUI.perfil?.nombre_apellido || 'Cliente'
+        });
+        estadoUI.reabrirAbiertoPorTicket.delete(ticketId);
+        mostrarFeedback(dom.feedbackTicket, 'info', `Ticket ${ticketId} reabierto y devuelto a estado Abierto.`);
+      } catch (err) {
+        mostrarFeedback(dom.feedbackTicket, 'error', err.message || 'No se pudo reabrir el ticket.');
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
   });
 
   window.addEventListener('online', actualizarIndicadorConexion);

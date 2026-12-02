@@ -23,12 +23,19 @@
 
       <form id="form-acceso-soporte" class="form-stack" novalidate>
         <div class="field">
+          <label for="soporte-perfil-select">Perfil / Rol de ingreso</label>
+          <select id="soporte-perfil-select" name="perfilId" aria-label="Seleccionar perfil de acceso">
+            <option value="superadmin">Súper Administrador (Acceso Total)</option>
+          </select>
+        </div>
+
+        <div class="field">
           <label for="soporte-clave">Clave de acceso</label>
           <input
             id="soporte-clave"
             name="clave"
             type="password"
-            placeholder="Ingresa la clave de administración"
+            placeholder="Ingresa la clave del perfil seleccionado"
             autocomplete="current-password"
             required
           >
@@ -74,72 +81,122 @@
           </button>
         </div>
 
-        <div class="sidebar-section-label">Workspace</div>
-        <nav class="sidebar-nav">
-          <button type="button" class="nav-item activo" data-vista="dashboard" title="Dashboard">
-            <span class="nav-item-main">
-              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <rect x="3" y="3" width="7" height="9" rx="1.5"/>
-                <rect x="14" y="3" width="7" height="5" rx="1.5"/>
-                <rect x="14" y="12" width="7" height="9" rx="1.5"/>
-                <rect x="3" y="16" width="7" height="5" rx="1.5"/>
-              </svg>
-              <span class="nav-label">Dashboard</span>
-            </span>
-          </button>
+        <nav class="sidebar-nav" aria-label="Módulos del sistema">
+          <div class="sidebar-group" data-sidebar-group="general">
+            <div class="sidebar-section-label">General</div>
+            <button type="button" class="nav-item activo" data-vista="dashboard" title="Dashboard">
+              <span class="nav-item-main">
+                <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <rect x="3" y="3" width="7" height="9" rx="1.5"/>
+                  <rect x="14" y="3" width="7" height="5" rx="1.5"/>
+                  <rect x="14" y="12" width="7" height="9" rx="1.5"/>
+                  <rect x="3" y="16" width="7" height="5" rx="1.5"/>
+                </svg>
+                <span class="nav-label">Dashboard</span>
+              </span>
+            </button>
+          </div>
 
-          <button type="button" class="nav-item" data-vista="tickets" title="Tickets">
-            <span class="nav-item-main">
-              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/>
-                <rect x="9" y="3" width="6" height="4" rx="1"/>
-                <path d="M9 12h6M9 16h4"/>
-              </svg>
-              <span class="nav-label">Tickets</span>
-            </span>
-            <span class="nav-badges">
-              <span id="badge-nav-vencidos" class="nav-count nav-count-danger oculto">0</span>
-              <span id="badge-nav-pendientes" class="nav-count">0</span>
-            </span>
-          </button>
+          <div class="sidebar-group" data-sidebar-group="tickets">
+            <div class="sidebar-section-label">Mesa de Ayuda (Tickets)</div>
+            <button type="button" class="nav-item" data-vista="tickets" title="Bandeja de Tickets">
+              <span class="nav-item-main">
+                <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/>
+                  <rect x="9" y="3" width="6" height="4" rx="1"/>
+                  <path d="M9 12h6M9 16h4"/>
+                </svg>
+                <span class="nav-label">Bandeja de Tickets</span>
+              </span>
+              <span class="nav-badges">
+                <span id="badge-nav-vencidos" class="nav-count nav-count-danger oculto">0</span>
+                <span id="badge-nav-pendientes" class="nav-count">0</span>
+              </span>
+            </button>
+          </div>
 
-          <button type="button" class="nav-item" data-vista="crm" title="Clientes (CRM)">
-            <span class="nav-item-main">
-              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
-                <circle cx="9" cy="7" r="4"/>
-                <path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>
-              </svg>
-              <span class="nav-label">Clientes (CRM)</span>
-            </span>
-            <span class="nav-badges">
-              <span id="badge-nav-usuarios" class="nav-count">0</span>
-            </span>
-          </button>
+          <div class="sidebar-group" data-sidebar-group="crm">
+            <div class="sidebar-section-label">CRM (Clientes)</div>
+            <button type="button" class="nav-item" data-vista="crm" data-crm-subtab-target="clientes" title="Directorio de Clientes (Ficha 360°)">
+              <span class="nav-item-main">
+                <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/>
+                  <circle cx="9" cy="7" r="4"/>
+                  <path d="M23 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>
+                </svg>
+                <span class="nav-label">Directorio de Clientes</span>
+              </span>
+            </button>
+            <button type="button" class="nav-item" data-vista="crm" data-crm-subtab-target="solicitantes" title="Solicitantes (USR)">
+              <span class="nav-item-main">
+                <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+                  <circle cx="12" cy="7" r="4"/>
+                </svg>
+                <span class="nav-label">Solicitantes (USR)</span>
+              </span>
+              <span class="nav-badges">
+                <span id="badge-nav-usuarios" class="nav-count">0</span>
+              </span>
+            </button>
+          </div>
 
-          <button type="button" class="nav-item" data-vista="erp" title="Operaciones e Inventario (ERP)">
-            <span class="nav-item-main">
-              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
-                <polyline points="3.27 6.96 12 12.01 20.73 6.96"/>
-                <line x1="12" y1="22.08" x2="12" y2="12"/>
-              </svg>
-              <span class="nav-label">Operaciones (ERP)</span>
-            </span>
-            <span class="nav-badges">
-              <span id="badge-nav-equipos" class="nav-count">0</span>
-            </span>
-          </button>
+          <div class="sidebar-group" data-sidebar-group="erp">
+            <div class="sidebar-section-label">ERP (Operaciones y Comercial)</div>
+            <button type="button" class="nav-item" data-vista="erp" data-erp-subtab-target="inventario" title="Inventario de Equipos">
+              <span class="nav-item-main">
+                <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/>
+                  <polyline points="3.27 6.96 12 12.01 20.73 6.96"/>
+                  <line x1="12" y1="22.08" x2="12" y2="12"/>
+                </svg>
+                <span class="nav-label">Inventario de Equipos</span>
+              </span>
+              <span class="nav-badges">
+                <span id="badge-nav-equipos" class="nav-count">0</span>
+              </span>
+            </button>
+            <button type="button" class="nav-item" data-vista="erp" data-erp-subtab-target="ot" title="Órdenes de Trabajo (OT)">
+              <span class="nav-item-main">
+                <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>
+                </svg>
+                <span class="nav-label">Órdenes de Trabajo</span>
+              </span>
+            </button>
+            <button type="button" class="nav-item" data-vista="erp" data-erp-subtab-target="cotizaciones" title="Cotizaciones">
+              <span class="nav-item-main">
+                <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                  <polyline points="14 2 14 8 20 8"/>
+                  <line x1="16" y1="13" x2="8" y2="13"/>
+                  <line x1="16" y1="17" x2="8" y2="17"/>
+                </svg>
+                <span class="nav-label">Cotizaciones</span>
+              </span>
+            </button>
+          </div>
 
-          <button type="button" class="nav-item" data-vista="configuracion" title="Configuración">
-            <span class="nav-item-main">
-              <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <circle cx="12" cy="12" r="3"/>
-                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09c-.658.003-1.25.396-1.51 1z"/>
-              </svg>
-              <span class="nav-label">Configuración</span>
-            </span>
-          </button>
+          <div class="sidebar-group" data-sidebar-group="admin">
+            <div class="sidebar-section-label">Administración</div>
+            <button type="button" class="nav-item" data-vista="accesos" title="Usuarios, Técnicos y Permisos">
+              <span class="nav-item-main">
+                <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                </svg>
+                <span class="nav-label">Usuarios y Permisos</span>
+              </span>
+            </button>
+            <button type="button" class="nav-item" data-vista="configuracion" title="Configuración del Sistema">
+              <span class="nav-item-main">
+                <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <circle cx="12" cy="12" r="3"/>
+                  <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09c-.658.003-1.25.396-1.51 1z"/>
+                </svg>
+                <span class="nav-label">Configuración</span>
+              </span>
+            </button>
+          </div>
         </nav>
       </div>
 
@@ -189,6 +246,11 @@
             <span class="conn-dot" aria-hidden="true"></span>
             <span id="soporte-conn-text">Inicializando...</span>
           </div>
+
+          <span id="topbar-role-badge" class="badge badge-role">Súper Admin</span>
+          <button id="btn-salir-simulacion-rol" type="button" class="btn-secondary btn-compact oculto">
+            Salir vista previa
+          </button>
 
           <div class="alerts-bell-wrap">
             <button id="btn-topbar-alertas" type="button" class="btn-alerts-bell" title="Alertas activas en vivo" aria-label="Alertas activas en vivo" aria-expanded="false">
@@ -419,6 +481,12 @@
                   placeholder="Filtrar por Área de trabajo..."
                   aria-label="Filtrar usuario por área de trabajo"
                 >
+                <select id="usuarios-filtro-estado" class="filter-select" aria-label="Filtrar solicitantes por estado">
+                  <option value="todos">Estado: Todos</option>
+                  <option value="activos">Solo Activos</option>
+                  <option value="deshabilitados">Deshabilitados</option>
+                  <option value="sin_empresa">Sin Empresa Vinculada</option>
+                </select>
               </div>
 
               <div id="usuarios-feedback" class="feedback oculto" style="margin-bottom: 14px;" role="status"></div>
@@ -642,7 +710,79 @@
           </div>
         </section>
 
-        <!-- Vista 5: Configuración -->
+        <!-- Vista 5: Usuarios, Técnicos y Permisos -->
+        <section id="vista-accesos" class="panel-vista oculto" aria-label="Usuarios, Técnicos y Permisos">
+          <div id="banner-simulacion-rol" class="banner-config oculto" style="margin-bottom: 14px;" role="status">
+            <strong>Modo vista previa de rol activo:</strong>
+            <span id="banner-simulacion-texto"></span>
+          </div>
+
+          <div class="settings-grid">
+            <article class="panel" style="grid-column: 1 / -1;">
+              <div class="panel-header">
+                <div>
+                  <h3 class="panel-title">Perfiles y Permisos Granulares (Roles de Acceso)</h3>
+                  <p class="panel-subtitle">Configura perfiles operativos con su propia clave y permisos por módulo. El Súper Administrador mantiene control total.</p>
+                </div>
+                <button id="btn-nuevo-rol" type="button" class="btn-primary">
+                  + Nuevo Perfil / Rol
+                </button>
+              </div>
+
+              <div id="roles-feedback" class="feedback oculto" style="margin-bottom: 12px;" role="status"></div>
+              <div id="lista-roles-permisos" class="roles-cards-grid"></div>
+            </article>
+
+            <article class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3 class="panel-title">Equipo Técnico / Operadores</h3>
+                  <p class="panel-subtitle">Activa, desactiva (conserva historial) o elimina operadores definitivos.</p>
+                </div>
+              </div>
+
+              <div id="lista-tecnicos-config" class="ticket-list" style="margin-bottom: 16px;"></div>
+
+              <form id="form-nuevo-tecnico" class="form-stack" novalidate>
+                <div class="drawer-meta-grid">
+                  <div class="field">
+                    <label for="tec-nombre">Nombre del técnico</label>
+                    <input id="tec-nombre" type="text" maxlength="120" placeholder="Ej. Javier Méndez" required>
+                  </div>
+                  <div class="field">
+                    <label for="tec-especialidad">Cargo / Especialidad</label>
+                    <input id="tec-especialidad" type="text" maxlength="120" placeholder="Ej. Redes y Terreno" required>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="tec-estado">Estado inicial</label>
+                  <select id="tec-estado">
+                    <option value="Activo">Activo</option>
+                    <option value="Inactivo">Inactivo</option>
+                  </select>
+                </div>
+                <div id="tecnicos-feedback" class="feedback oculto" role="status"></div>
+                <button id="btn-agregar-tecnico" type="submit" class="btn-primary">Agregar Técnico</button>
+              </form>
+            </article>
+
+            <article class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3 class="panel-title">Solicitantes Portal Clientes (USR-XXXXXX)</h3>
+                  <p class="panel-subtitle">Administra estados (Habilitado / Deshabilitado), claves o eliminación de solicitantes.</p>
+                </div>
+                <button id="btn-ir-solicitantes-desde-accesos" type="button" class="btn-secondary">
+                  Abrir Directorio USR
+                </button>
+              </div>
+
+              <div id="accesos-usuarios-resumen" class="ticket-list"></div>
+            </article>
+          </div>
+        </section>
+
+        <!-- Vista 6: Configuración del Sistema -->
         <section id="vista-configuracion" class="panel-vista oculto" aria-label="Configuración del sistema">
           <div class="settings-grid">
             <article class="panel">
@@ -753,40 +893,7 @@
               </form>
             </article>
 
-            <article class="panel">
-              <div class="panel-header">
-                <div>
-                  <h3 class="panel-title">Equipo Técnico / Operadores</h3>
-                  <p class="panel-subtitle">Responsables disponibles en Tickets, Órdenes de Trabajo y carga del Dashboard.</p>
-                </div>
-              </div>
-
-              <div id="lista-tecnicos-config" class="ticket-list" style="margin-bottom: 16px;"></div>
-
-              <form id="form-nuevo-tecnico" class="form-stack" novalidate>
-                <div class="drawer-meta-grid">
-                  <div class="field">
-                    <label for="tec-nombre">Nombre del técnico</label>
-                    <input id="tec-nombre" type="text" maxlength="120" placeholder="Ej. Javier Méndez" required>
-                  </div>
-                  <div class="field">
-                    <label for="tec-especialidad">Cargo / Especialidad</label>
-                    <input id="tec-especialidad" type="text" maxlength="120" placeholder="Ej. Redes y Terreno" required>
-                  </div>
-                </div>
-                <div class="field">
-                  <label for="tec-estado">Estado inicial</label>
-                  <select id="tec-estado">
-                    <option value="Activo">Activo</option>
-                    <option value="Inactivo">Inactivo</option>
-                  </select>
-                </div>
-                <div id="tecnicos-feedback" class="feedback oculto" role="status"></div>
-                <button id="btn-agregar-tecnico" type="submit" class="btn-primary">Agregar Técnico</button>
-              </form>
-            </article>
-
-            <article class="panel">
+            <article class="panel" style="grid-column: 1 / -1;">
               <div class="panel-header">
                 <div>
                   <h3 class="panel-title">Respaldo y Portabilidad de Datos (JSON)</h3>
@@ -911,6 +1018,11 @@
               </button>
             </div>
           </form>
+        </div>
+
+        <div id="drawer-ticket-csat" class="drawer-section oculto">
+          <h4>Calificación del Cliente (CSAT)</h4>
+          <div id="drawer-ticket-csat-box" class="drawer-equipo-box"></div>
         </div>
 
         <div class="drawer-section">
@@ -1122,6 +1234,28 @@
         <div class="drawer-section">
           <h4>Acciones rápidas</h4>
           <div id="drawer-equipo-acciones" class="ticket-actions" style="margin-top: 0; padding-top: 0; border-top: none;"></div>
+        </div>
+
+        <div id="drawer-equipo-mantencion-section" class="drawer-section">
+          <h4>Registrar Mantenimiento Preventivo</h4>
+          <form id="form-equipo-mantencion" class="form-stack" novalidate>
+            <div class="field">
+              <label for="equipo-mantencion-obs">Observación de mantención / limpieza / revisión</label>
+              <textarea
+                id="equipo-mantencion-obs"
+                rows="2"
+                maxlength="600"
+                placeholder="Ej. Limpieza interna de ventiladores, pasta térmica y actualización de BIOS..."
+                required
+              ></textarea>
+            </div>
+            <div id="equipo-mantencion-feedback" class="feedback oculto" role="status"></div>
+            <div>
+              <button id="btn-equipo-mantencion" type="submit" class="btn-secondary">
+                Registrar Mantenimiento Preventivo
+              </button>
+            </div>
+          </form>
         </div>
 
         <div class="drawer-section">
@@ -1615,6 +1749,53 @@
         <div class="modal-actions">
           <button id="btn-cancelar-modal-cot" type="button" class="btn-secondary">Cancelar</button>
           <button id="btn-confirmar-modal-cot" type="submit" class="btn-primary">Guardar Cotización</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Crear / Editar Perfil / Rol con Permisos Granulares -->
+  <div id="modal-rol-permisos" class="modal-backdrop oculto" role="dialog" aria-modal="true" aria-labelledby="modal-rol-titulo">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-header">
+        <h3 id="modal-rol-titulo">Configurar Perfil / Rol</h3>
+        <button id="btn-cerrar-modal-rol" type="button" class="btn-close" aria-label="Cerrar">×</button>
+      </div>
+
+      <form id="form-modal-rol" class="form-stack" novalidate>
+        <div class="drawer-meta-grid">
+          <div class="field">
+            <label for="rol-nombre">Nombre del perfil</label>
+            <input id="rol-nombre" type="text" maxlength="120" placeholder="Ej. Técnico Soporte" required>
+          </div>
+          <div class="field">
+            <label for="rol-activo">Estado del perfil</label>
+            <select id="rol-activo">
+              <option value="true">Activo (habilitado para ingreso)</option>
+              <option value="false">Inactivo (bloqueado)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="rol-descripcion">Descripción operativa</label>
+          <input id="rol-descripcion" type="text" maxlength="280" placeholder="Ej. Atención de mesa de ayuda e inventario sin configuración crítica">
+        </div>
+
+        <div class="field">
+          <label for="rol-clave">Clave de acceso del perfil <span id="rol-clave-hint" class="field-hint">(mínimo 6 caracteres)</span></label>
+          <input id="rol-clave" type="password" maxlength="128" placeholder="Define o actualiza la clave del rol">
+        </div>
+
+        <div class="field">
+          <span class="field-label">Matriz de Permisos Granulares</span>
+          <div id="rol-permisos-grid" class="roles-permisos-grid"></div>
+        </div>
+
+        <div id="modal-rol-feedback" class="feedback oculto" role="alert"></div>
+        <div class="modal-actions">
+          <button id="btn-cancelar-modal-rol" type="button" class="btn-secondary">Cancelar</button>
+          <button id="btn-confirmar-modal-rol" type="submit" class="btn-primary">Guardar Perfil</button>
         </div>
       </form>
     </div>
