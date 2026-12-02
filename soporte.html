@@ -3,6 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#2563eb">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/png" href="./src/assets/icon-192.png">
   <title>NexaDesk · Workspace Interno</title>
   <link rel="stylesheet" href="./src/styles/main.css">
   <link rel="stylesheet" href="./src/styles/support.css">
@@ -187,6 +190,23 @@
             <span id="soporte-conn-text">Inicializando...</span>
           </div>
 
+          <div class="alerts-bell-wrap">
+            <button id="btn-topbar-alertas" type="button" class="btn-alerts-bell" title="Alertas activas en vivo" aria-label="Alertas activas en vivo" aria-expanded="false">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
+                <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+              </svg>
+              <span id="badge-topbar-alertas" class="alerts-bell-badge oculto">0</span>
+            </button>
+            <div id="popover-alertas-topbar" class="alerts-popover oculto" role="region" aria-label="Alertas en vivo">
+              <div class="alerts-popover-header">
+                <strong>Alertas en Vivo</strong>
+                <span id="alerts-popover-resumen" class="field-hint">0 activas</span>
+              </div>
+              <div id="alerts-popover-list" class="alerts-popover-list"></div>
+            </div>
+          </div>
+
           <button id="btn-topbar-export-csv" type="button" class="btn-secondary">
             Exportar CSV
           </button>
@@ -218,6 +238,7 @@
           <div id="home-metrics-grid" class="metrics-grid"></div>
           <div id="home-sla-grid" class="sla-grid" style="margin-top: 14px;"></div>
           <div id="home-charts-grid" class="charts-grid" style="margin-top: 14px;"></div>
+          <div id="home-tech-workload" class="chart-card" style="margin-top: 14px;"></div>
         </section>
 
         <!-- Vista 2: Tickets (Mesa de ayuda operativa con Tabla + Kanban) -->
@@ -731,6 +752,70 @@
                 </div>
               </form>
             </article>
+
+            <article class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3 class="panel-title">Equipo Técnico / Operadores</h3>
+                  <p class="panel-subtitle">Responsables disponibles en Tickets, Órdenes de Trabajo y carga del Dashboard.</p>
+                </div>
+              </div>
+
+              <div id="lista-tecnicos-config" class="ticket-list" style="margin-bottom: 16px;"></div>
+
+              <form id="form-nuevo-tecnico" class="form-stack" novalidate>
+                <div class="drawer-meta-grid">
+                  <div class="field">
+                    <label for="tec-nombre">Nombre del técnico</label>
+                    <input id="tec-nombre" type="text" maxlength="120" placeholder="Ej. Javier Méndez" required>
+                  </div>
+                  <div class="field">
+                    <label for="tec-especialidad">Cargo / Especialidad</label>
+                    <input id="tec-especialidad" type="text" maxlength="120" placeholder="Ej. Redes y Terreno" required>
+                  </div>
+                </div>
+                <div class="field">
+                  <label for="tec-estado">Estado inicial</label>
+                  <select id="tec-estado">
+                    <option value="Activo">Activo</option>
+                    <option value="Inactivo">Inactivo</option>
+                  </select>
+                </div>
+                <div id="tecnicos-feedback" class="feedback oculto" role="status"></div>
+                <button id="btn-agregar-tecnico" type="submit" class="btn-primary">Agregar Técnico</button>
+              </form>
+            </article>
+
+            <article class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3 class="panel-title">Respaldo y Portabilidad de Datos (JSON)</h3>
+                  <p class="panel-subtitle">Exporta una copia íntegra de todas las colecciones o restaura desde un archivo `.json` validado.</p>
+                </div>
+              </div>
+
+              <div class="form-stack">
+                <div>
+                  <button id="btn-exportar-backup-json" type="button" class="btn-primary">
+                    Exportar Backup Completo (.json)
+                  </button>
+                </div>
+
+                <div class="field" style="padding-top: 12px; border-top: 1px dashed var(--border-subtle);">
+                  <label for="input-restaurar-backup">Restaurar desde Backup (.json)</label>
+                  <input id="input-restaurar-backup" type="file" accept=".json,application/json">
+                  <span class="field-hint">Valida estructura y colecciones (`tickets`, `usuarios`, `clientes`, `equipos`, `ordenes_trabajo`, `cotizaciones`, `configuracion`) antes de importar.</span>
+                </div>
+
+                <div id="backup-feedback" class="feedback oculto" role="status"></div>
+
+                <div>
+                  <button id="btn-restaurar-backup-json" type="button" class="btn-secondary">
+                    Restaurar Backup (.json)
+                  </button>
+                </div>
+              </div>
+            </article>
           </div>
         </section>
       </main>
@@ -781,6 +866,15 @@
                 <option value="esperando_cliente">Esperando Cliente</option>
                 <option value="resuelto">Resuelto</option>
               </select>
+            </div>
+            <div class="field">
+              <label for="drawer-select-tecnico">Técnico asignado</label>
+              <div class="drawer-equipo-link-row">
+                <select id="drawer-select-tecnico" class="filter-select" aria-label="Asignar técnico responsable al ticket">
+                  <option value="">— Sin asignar —</option>
+                </select>
+                <button id="btn-drawer-asignar-tecnico" type="button" class="btn-secondary">Asignar</button>
+              </div>
             </div>
             <div id="drawer-action-buttons" class="ticket-actions" style="margin-top: 0; padding-top: 0; border-top: none;"></div>
             <div class="ticket-actions" style="margin-top: 4px; padding-top: 10px; border-top: 1px dashed var(--border-subtle);">
@@ -1394,7 +1488,7 @@
         <div class="drawer-meta-grid">
           <div class="field">
             <label for="ot-tecnico">Técnico Asignado</label>
-            <input id="ot-tecnico" type="text" maxlength="120" placeholder="Ej. Adolfo Rojas" required>
+            <select id="ot-tecnico" required></select>
           </div>
           <div class="drawer-meta-grid" style="gap: 8px;">
             <div class="field">

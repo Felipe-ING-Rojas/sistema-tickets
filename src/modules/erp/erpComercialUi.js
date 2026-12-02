@@ -461,8 +461,8 @@ export function crearControladorErpComercial({
     }
   }
 
-  function poblarSelectsModalOt(equipoSeleccionado = '') {
-    const { clientes = [], equipos = [] } = getState();
+  function poblarSelectsModalOt(equipoSeleccionado = '', tecnicoSeleccionado = '') {
+    const { clientes = [], equipos = [], tecnicos = [] } = getState();
     if (dom.otClienteSelect) {
       dom.otClienteSelect.innerHTML = [
         '<option value="">— Seleccionar cliente CRM (o completar manual) —</option>',
@@ -481,6 +481,19 @@ export function crearControladorErpComercial({
         })
       ].join('');
     }
+    if (dom.otTecnico) {
+      const activos = tecnicos.filter((t) => t?.estado === 'Activo');
+      const nombres = activos.map((t) => t.nombre);
+      if (tecnicoSeleccionado && !nombres.includes(tecnicoSeleccionado)) {
+        nombres.unshift(tecnicoSeleccionado);
+      }
+      if (!nombres.length) {
+        nombres.push('Soporte Técnico');
+      }
+      dom.otTecnico.innerHTML = nombres
+        .map((n) => `<option value="${escaparHtml(n)}">${escaparHtml(n)}</option>`)
+        .join('');
+    }
   }
 
   function abrirModalOt(orden = null, prefill = null) {
@@ -490,13 +503,13 @@ export function crearControladorErpComercial({
 
     if (orden) {
       dom.modalOtTitulo.textContent = `Editar Orden de Trabajo (${orden.codigo})`;
-      poblarSelectsModalOt(orden.equipoCodigo || '');
+      poblarSelectsModalOt(orden.equipoCodigo || '', orden.tecnicoAsignado || '');
       dom.otClienteSelect.value = orden.clienteId || '';
       dom.otClienteNombre.value = orden.clienteNombre || '';
       dom.otClienteRut.value = orden.clienteRut || '';
       dom.otTicketId.value = orden.ticketId || '';
       dom.otEquipoCodigo.value = orden.equipoCodigo || '';
-      dom.otTecnico.value = orden.tecnicoAsignado || '';
+      dom.otTecnico.value = orden.tecnicoAsignado || dom.otTecnico.options[0]?.value || '';
       dom.otTipo.value = TIPOS_TRABAJO_OT.includes(orden.tipoTrabajo) ? orden.tipoTrabajo : TIPOS_TRABAJO_OT[0];
       dom.otEstado.value = ESTADOS_OT_VALIDOS.includes(orden.estado) ? orden.estado : ESTADOS_OT.PENDIENTE;
       dom.otFecha.value = orden.fechaProgramada || obtenerClaveDiaSantiago(new Date());
@@ -508,13 +521,15 @@ export function crearControladorErpComercial({
         : [];
     } else {
       dom.modalOtTitulo.textContent = 'Nueva Orden de Trabajo (OT)';
-      poblarSelectsModalOt(prefill?.equipoCodigo || '');
+      poblarSelectsModalOt(prefill?.equipoCodigo || '', prefill?.tecnicoAsignado || '');
       dom.otClienteSelect.value = prefill?.clienteId || '';
       dom.otClienteNombre.value = prefill?.clienteNombre || '';
       dom.otClienteRut.value = prefill?.clienteRut || '';
       dom.otTicketId.value = prefill?.ticketId || '';
       dom.otEquipoCodigo.value = prefill?.equipoCodigo || '';
-      dom.otTecnico.value = prefill?.tecnicoAsignado || 'Soporte Técnico';
+      if (prefill?.tecnicoAsignado) {
+        dom.otTecnico.value = prefill.tecnicoAsignado;
+      }
       dom.otTipo.value = prefill?.tipoTrabajo || TIPOS_TRABAJO_OT[0];
       dom.otEstado.value = ESTADOS_OT.PENDIENTE;
       dom.otFecha.value = obtenerClaveDiaSantiago(new Date());

@@ -10,6 +10,15 @@
  */
 
 import {
+  ESTADOS_TECNICO,
+  calcularAlertasEnVivo,
+  calcularCargaPorTecnico,
+  construirBackupJson,
+  generarCodigoTecnico,
+  validarDatosTecnico,
+  validarEstructuraBackupJson
+} from '../src/core/opsAdminRules.js';
+import {
   ESTADOS_COTIZACION,
   ESTADOS_OT,
   TIPOS_TRABAJO_OT,
@@ -701,6 +710,101 @@ export function ejecutarPruebasTicketRules() {
     const csvOt = generarCsvOrdenesTrabajo([ot1]);
     assert(csvOt.startsWith('\uFEFFCódigo;Cliente;RUT;'), 'CSV OT incluye BOM');
     assert(csvOt.includes(';2.5;5500;'), 'CSV OT incluye horas y costo materiales');
+  });
+
+  // --- Fase 4: Equipo Técnico, Backup JSON y Alertas en Vivo ---
+  prueba('Fase 4: gestión de técnicos y cálculo de carga por responsable', () => {
+    assertIgual(generarCodigoTecnico([{ id: 'TEC-0001' }]), 'TEC-0002', 'Genera correlativo TEC-0002');
+    assert(!validarDatosTecnico({ nombre: '', especialidad: '' }).valido, 'Rechaza técnico sin nombre ni especialidad');
+    assert(validarDatosTecnico({ nombre: 'Javier Méndez', especialidad: 'Redes' }).valido, 'Acepta técnico válido');
+
+    const tecnicos = [
+      { id: 'TEC-0001', nombre: 'Adolfo Rojas', especialidad: 'Infraestructura', estado: ESTADOS_TECNICO.ACTIVO },
+      { id: 'TEC-0002', nombre: 'Camila Soto', especialidad: 'Terreno', estado: ESTADOS_TECNICO.ACTIVO }
+    ];
+    const tickets = [
+      { ticket_id: 'T1', estado: ESTADOS_TICKET.PENDIENTE, tecnicoAsignado: 'Adolfo Rojas' },
+      { ticket_id: 'T2', estado: ESTADOS_TICKET.PENDIENTE, tecnicoAsignado: 'Adolfo Rojas' },
+      { ticket_id: 'T3', estado: ESTADOS_TICKET.RESUELTO, tecnicoAsignado: 'Adolfo Rojas' },
+      { ticket_id: 'T4', estado: ESTADOS_TICKET.PENDIENTE, tecnicoAsignado: 'Camila Soto' }
+    ];
+    const ots = [
+      { codigo: 'OT-0001', tecnicoAsignado: 'Adolfo Rojas', horasTecnicas: 2.5 },
+      { codigo: 'OT-0002', tecnicoAsignado: 'Adolfo Rojas', horasTecnicas: 1.5 },
+      { codigo: 'OT-0003', tecnicoAsignado: 'Camila Soto', horasTecnicas: 3 }
+    ];
+
+    const carga = calcularCargaPorTecnico(tecnicos, tickets, ots);
+    assertIgual(carga[0].nombre, 'Adolfo Rojas', 'Ordena primero al técnico con más tickets abiertos');
+    assertIgual(carga[0].ticketsAbiertos, 2, 'Adolfo tiene 2 tickets abiertos');
+    assertIgual(carga[0].horasTecnicas, 4, 'Adolfo acumula 4 horas técnicas');
+    assertIgual(carga[1].ticketsAbiertos, 1, 'Camila tiene 1 ticket abierto');
+    assertIgual(carga[1].horasTecnicas, 3, 'Camila acumula 3 horas técnicas');
+  });
+
+  prueba('Fase 4: exportación/validación de Backup JSON y motor de alertas en vivo', () => {
+    const ahora = new Date('2026-12-02T15:00:00Z');
+    const tsFake = (iso) => ({ toDate: () => new Date(iso) });
+    const backup = construirBackupJson(
+      {
+        tickets: [{ ticket_id: 'T1', creado_en: tsFake('2026-12-01T10:00:00Z'), _meta: { fromCache: true } }],
+        usuarios: [{ user_id: 'USR-ABC123' }],
+        clientes: [{ codigo: 'CLI-0001' }],
+        equipos: [{ codigo: 'EQ-0001' }],
+        ordenesTrabajo: [{ codigo: 'OT-0001' }],
+        cotizaciones: [{ codigo: 'COT-0001' }],
+        empresa: { nombre: 'Daker SpA' },
+        tecnicos: [{ id: 'TEC-0001', nombre: 'Adolfo', especialidad: 'TI', estado: 'Activo' }]
+      },
+      ahora
+    );
+
+    assertIgual(backup.schema, 'nexadesk-erp-backup', 'Esquema de backup correcto');
+    assertIgual(backup.collections.tickets[0].creado_en, '2026-12-01T10:00:00.000Z', 'Convierte Timestamp a ISO');
+    assert(!('_meta' in backup.collections.tickets[0]), 'Elimina metadatos internos _meta');
+
+    const valOk = validarEstructuraBackupJson(JSON.stringify(backup));
+    assert(valOk.valido, 'Valida JSON de backup correcto');
+    assertIgual(valOk.resumen.tickets, 1, 'Resumen cuenta 1 ticket');
+    assertIgual(valOk.resumen.cotizaciones, 1, 'Resumen cuenta 1 cotización');
+
+    const valBad = validarEstructuraBackupJson('{"schema":"otro","collections":{}}');
+    assert(!valBad.valido && valBad.errores.length >= 2, 'Rechaza backup inválido o incompleto');
+
+    const alertas = calcularAlertasEnVivo(
+      {
+        tickets: [
+          {
+            ticket_id: 'T-VENC',
+            estado: ESTADOS_TICKET.PENDIENTE,
+            creado_en: '2026-11-30T10:00:00Z',
+            vence_en: '2026-12-01T10:00:00Z',
+            titulo: 'Caída enlace'
+          },
+          {
+            ticket_id: 'T-SIN-TEC',
+            estado: ESTADOS_TICKET.PENDIENTE,
+            creado_en: '2026-12-02T14:00:00Z',
+            vence_en: '2026-12-03T14:00:00Z',
+            titulo: 'Mouse nuevo'
+          }
+        ],
+        cotizaciones: [
+          {
+            codigo: 'COT-0009',
+            estado: ESTADOS_COTIZACION.ENVIADA,
+            validezDias: 15,
+            creadoEn: '2026-11-19T15:00:00Z', // vence en 2 días desde 2026-12-02
+            clienteNombre: 'Cliente Demo'
+          }
+        ]
+      },
+      ahora
+    );
+    assertIgual(alertas.vencidosCount, 1, 'Detecta 1 ticket vencido >24h');
+    assertIgual(alertas.sinAsignarCount, 1, 'Detecta 1 ticket pendiente sin asignar');
+    assertIgual(alertas.cotizacionesPorVencerCount, 1, 'Detecta 1 cotización próxima a vencer');
+    assertIgual(alertas.total, 3, 'Total 3 alertas activas');
   });
 
   const aprobadas = casos.filter((c) => c.ok).length;

@@ -615,6 +615,9 @@ function enlazarEventos() {
 }
 
 async function inicializarVistaUsuario() {
+  if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
   capturarElementos();
   enlazarEventos();
 

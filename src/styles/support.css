@@ -332,9 +332,9 @@
   position: relative;
   display: flex;
   align-items: center;
-  min-width: 210px;
-  max-width: 280px;
-  width: 260px;
+  min-width: 185px;
+  max-width: 250px;
+  width: 230px;
 }
 
 .global-search-icon {
@@ -2004,6 +2004,118 @@
 .pdf-sign-box span {
   color: #475569;
   font-size: 0.72rem;
+}
+
+/* Campana de alertas en vivo en el Topbar */
+.alerts-bell-wrap {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.btn-alerts-bell {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-app);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.btn-alerts-bell:hover {
+  background: var(--bg-subtle);
+  border-color: var(--accent-primary);
+}
+
+.alerts-bell-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: #dc2626;
+  color: #ffffff;
+  font-size: 0.68rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--bg-surface);
+}
+
+.alerts-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 340px;
+  max-width: calc(100vw - 32px);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+  z-index: 65;
+  overflow: hidden;
+}
+
+.alerts-popover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-app);
+  font-size: 0.84rem;
+}
+
+.alerts-popover-list {
+  max-height: 320px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+}
+
+.alert-popover-item {
+  width: 100%;
+  text-align: left;
+  border: none;
+  border-bottom: 1px solid var(--border-subtle);
+  background: transparent;
+  padding: 10px 14px;
+  cursor: pointer;
+  font-family: inherit;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  transition: background 0.12s ease;
+}
+
+.alert-popover-item:hover {
+  background: var(--bg-app);
+}
+
+.alert-popover-item:last-child {
+  border-bottom: none;
+}
+
+.alert-popover-item strong {
+  font-size: 0.8rem;
+  color: var(--text-primary);
+}
+
+.alert-popover-item span {
+  font-size: 0.74rem;
+  color: var(--text-secondary);
+}
+
+.alert-popover-item.danger strong {
+  color: #b91c1c;
 }
 
 @media print {

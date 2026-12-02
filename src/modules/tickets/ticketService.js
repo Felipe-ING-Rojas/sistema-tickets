@@ -596,6 +596,41 @@ export async function vincularEquipoATicket({ ticket, equipo }, ahora = new Date
 }
 
 /**
+ * Asigna o cambia el técnico responsable de un ticket desde Mesa de Ayuda.
+ */
+export async function asignarTecnicoATicket({ ticket, tecnicoNombre }, ahora = new Date()) {
+  if (!ticket?.ticket_id) {
+    throw new Error('Ticket inválido.');
+  }
+  const nombreLimpio = typeof tecnicoNombre === 'string' ? tecnicoNombre.trim() : '';
+  const venceActual = normalizarFechaOpcional(ticket.vence_en);
+  const detalle = nombreLimpio
+    ? `Ticket asignado al técnico: ${nombreLimpio}.`
+    : 'Se quitó la asignación de técnico del ticket.';
+
+  const cambios = {
+    estado: ticket.estado || ESTADOS_TICKET.PENDIENTE,
+    tecnicoAsignado: nombreLimpio || null,
+    actualizado_en: ahora,
+    historial_eventos: anexarEventoHistorial(ticket, {
+      tipo: 'asignacion_tecnico',
+      etapa: obtenerEtapaOperativaTicket(ticket),
+      autor: 'Soporte',
+      detalle,
+      fecha: ahora.toISOString()
+    })
+  };
+  if (venceActual) {
+    cambios.vence_en = venceActual;
+  }
+  if (!normalizarFechaOpcional(ticket.primera_respuesta_en) && nombreLimpio) {
+    cambios.primera_respuesta_en = ahora;
+  }
+
+  return aplicarActualizacionTicket(ticket.ticket_id, cambios, serializarFechasISO);
+}
+
+/**
  * Extiende el plazo de vencimiento de un ticket pendiente respetando el tope estricto de 48h.
  */
 export async function extenderPlazoTicketSoporte(

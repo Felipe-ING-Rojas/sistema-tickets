@@ -13,7 +13,7 @@ rules_version = '2';
 //   - creado_en: timestamp (immutable)
 //   - actualizado_en: timestamp
 //
-// Collection: configuracion/{docId} ('admin' | 'empresa')
+// Collection: configuracion/{docId} ('admin' | 'empresa' | 'equipo')
 //   Doc 'admin':
 //     - password_hash: string (1..128)
 //     - password_salt: string (1..128)
@@ -27,6 +27,9 @@ rules_version = '2';
 //     - email: string (0..240)
 //     - datosBancarios: string (0..1000)
 //     - piePagina: string (0..1000)
+//     - actualizadoEn: timestamp
+//   Doc 'equipo':
+//     - tecnicos: list (<= 100 items { id (1..30), nombre (1..120), especialidad (1..120), estado ('Activo' | 'Inactivo') })
 //     - actualizadoEn: timestamp
 //
 // Collection: tickets/{ticketId}
@@ -330,6 +333,26 @@ service cloud.firestore {
         && data.actualizadoEn is timestamp;
     }
 
+    function esTecnicoItemValido(tecnico) {
+      return tecnico is map
+        && tecnico.keys().hasAll(['id', 'nombre', 'especialidad', 'estado'])
+        && tecnico.keys().hasOnly(['id', 'nombre', 'especialidad', 'estado'])
+        && esTextoNoVacio(tecnico.id, 30)
+        && esTextoNoVacio(tecnico.nombre, 120)
+        && esTextoNoVacio(tecnico.especialidad, 120)
+        && tecnico.estado in ['Activo', 'Inactivo'];
+    }
+
+    function esEquipoTecnicoConfigValido(data) {
+      return data.keys().hasAll(['tecnicos', 'actualizadoEn'])
+        && data.keys().hasOnly(['tecnicos', 'actualizadoEn'])
+        && data.tecnicos is list
+        && data.tecnicos.size() <= 100
+        && (data.tecnicos.size() == 0 || esTecnicoItemValido(data.tecnicos[0]))
+        && (data.tecnicos.size() == 0 || esTecnicoItemValido(data.tecnicos[data.tecnicos.size() - 1]))
+        && data.actualizadoEn is timestamp;
+    }
+
     function esCodigoOtValido(codigo) {
       return esTextoNoVacio(codigo, 30)
         && codigo.matches('^OT-[0-9]{4,}$');
@@ -520,7 +543,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Configuración de contraseña de administración y datos de empresa emisora
+    // Configuración de contraseña de administración, empresa emisora y equipo técnico
     match /configuracion/{docId} {
       allow read: if true;
 
@@ -532,6 +555,9 @@ service cloud.firestore {
       ) || (
         docId == 'empresa'
         && esEmpresaConfigValida(request.resource.data)
+      ) || (
+        docId == 'equipo'
+        && esEquipoTecnicoConfigValido(request.resource.data)
       );
 
       allow delete: if false;

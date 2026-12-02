@@ -9,6 +9,20 @@
 
 import { obtenerContextoDatos } from '../core/firebaseClient.js';
 import {
+  EQUIPO_TECNICO_DEFECTO,
+  ESTADOS_TECNICO,
+  calcularAlertasEnVivo,
+  calcularCargaPorTecnico,
+  construirBackupJson,
+  generarCodigoTecnico,
+  validarDatosTecnico
+} from '../core/opsAdminRules.js';
+import {
+  escucharConfigEquipoTecnico,
+  guardarConfigEquipoTecnico,
+  restaurarBackupCompleto
+} from '../core/opsAdminService.js';
+import {
   actualizarPasswordUsuarioPorAdmin,
   escucharTodosLosUsuarios,
   guardarPasswordAdmin,
@@ -48,6 +62,7 @@ import {
 } from '../modules/tickets/ticketRules.js';
 import {
   agregarComentarioTicket,
+  asignarTecnicoATicket,
   cambiarEstadoTicketSoporte,
   cambiarEtapaKanbanTicket,
   escucharTodosLosTickets,
@@ -132,6 +147,7 @@ const estadoPanel = {
   ordenesTrabajo: [],
   cotizaciones: [],
   empresa: { ...EMPRESA_EMISORA_DEFECTO },
+  tecnicos: EQUIPO_TECNICO_DEFECTO.map((t) => ({ ...t })),
   plantillas: [],
   ticketDetalleId: null,
   modoDatos: 'local',
@@ -143,6 +159,7 @@ const estadoPanel = {
   desuscribirOt: null,
   desuscribirCotizaciones: null,
   desuscribirEmpresa: null,
+  desuscribirEquipoTecnico: null,
   intervaloReloj: null,
   modalEstado: { ticket: null, nuevoEstado: null },
   modalExtension: { ticket: null, alTopeSeleccionado: false },
@@ -246,6 +263,11 @@ function capturarElementos() {
   dom.btnTopbarExportCsv = document.getElementById('btn-topbar-export-csv');
   dom.pillConexion = document.getElementById('soporte-conn-pill');
   dom.textoConexion = document.getElementById('soporte-conn-text');
+  dom.btnTopbarAlertas = document.getElementById('btn-topbar-alertas');
+  dom.badgeTopbarAlertas = document.getElementById('badge-topbar-alertas');
+  dom.popoverAlertasTopbar = document.getElementById('popover-alertas-topbar');
+  dom.alertsPopoverResumen = document.getElementById('alerts-popover-resumen');
+  dom.alertsPopoverList = document.getElementById('alerts-popover-list');
   dom.bannerConfig = document.getElementById('soporte-banner-config');
   dom.bannerConfigTexto = document.getElementById('soporte-banner-config-texto');
 
@@ -265,6 +287,7 @@ function capturarElementos() {
   dom.homeMetricsGrid = document.getElementById('home-metrics-grid');
   dom.homeSlaGrid = document.getElementById('home-sla-grid');
   dom.homeChartsGrid = document.getElementById('home-charts-grid');
+  dom.homeTechWorkload = document.getElementById('home-tech-workload');
 
   // Vista Tickets
   dom.ticketsScopeTabs = document.getElementById('tickets-scope-tabs');
@@ -304,6 +327,17 @@ function capturarElementos() {
   dom.empPiePagina = document.getElementById('emp-pie-pagina');
   dom.empresaFeedback = document.getElementById('empresa-feedback');
   dom.btnGuardarConfigEmpresa = document.getElementById('btn-guardar-config-empresa');
+  dom.listaTecnicosConfig = document.getElementById('lista-tecnicos-config');
+  dom.formNuevoTecnico = document.getElementById('form-nuevo-tecnico');
+  dom.tecNombre = document.getElementById('tec-nombre');
+  dom.tecEspecialidad = document.getElementById('tec-especialidad');
+  dom.tecEstado = document.getElementById('tec-estado');
+  dom.tecnicosFeedback = document.getElementById('tecnicos-feedback');
+  dom.btnAgregarTecnico = document.getElementById('btn-agregar-tecnico');
+  dom.btnExportarBackupJson = document.getElementById('btn-exportar-backup-json');
+  dom.inputRestaurarBackup = document.getElementById('input-restaurar-backup');
+  dom.btnRestaurarBackupJson = document.getElementById('btn-restaurar-backup-json');
+  dom.backupFeedback = document.getElementById('backup-feedback');
 
   // Drawer Detalle
   dom.drawerDetalle = document.getElementById('drawer-ticket-detalle');
@@ -316,6 +350,8 @@ function capturarElementos() {
   dom.drawerTicketClienteInfo = document.getElementById('drawer-ticket-cliente-info');
   dom.drawerTicketEquipoInfo = document.getElementById('drawer-ticket-equipo-info');
   dom.drawerSelectEtapa = document.getElementById('drawer-select-etapa');
+  dom.drawerSelectTecnico = document.getElementById('drawer-select-tecnico');
+  dom.btnDrawerAsignarTecnico = document.getElementById('btn-drawer-asignar-tecnico');
   dom.drawerActionButtons = document.getElementById('drawer-action-buttons');
   dom.btnTicketGenerarOt = document.getElementById('btn-ticket-generar-ot');
   dom.btnTicketCrearCotizacion = document.getElementById('btn-ticket-crear-cotizacion');
@@ -608,6 +644,103 @@ function renderizarDashboard(metricas) {
   dom.homeChartsGrid.innerHTML =
     renderizarGraficoEstadoSvg(metricas.distribucionPorEstado) +
     renderizarGraficoAreas(metricas.distribucionPorArea);
+
+  if (dom.homeTechWorkload) {
+    const cargas = calcularCargaPorTecnico(
+      estadoPanel.tecnicos,
+      estadoPanel.tickets,
+      estadoPanel.ordenesTrabajo
+    );
+
+    const filasCarga = cargas.length
+      ? cargas
+          .map(
+            (c) => `
+            <tr>
+              <td>
+                <strong>${escaparHtml(c.nombre)}</strong>
+                <span class="table-sub">${escaparHtml(c.especialidad)}</span>
+              </td>
+              <td>
+                <span class="badge ${c.estado === ESTADOS_TECNICO.ACTIVO ? 'badge-crm-activo' : 'badge-etapa-nulo'}">
+                  ${escaparHtml(c.estado)}
+                </span>
+              </td>
+              <td><strong>${c.ticketsAbiertos}</strong></td>
+              <td><strong>${c.ordenesCount}</strong></td>
+              <td><strong>${c.horasTecnicas} h</strong></td>
+            </tr>
+          `
+          )
+          .join('')
+      : '<tr><td colspan="5" style="text-align: center; color: var(--text-muted); padding: 16px;">Sin técnicos configurados.</td></tr>';
+
+    dom.homeTechWorkload.innerHTML = `
+      <div class="chart-header">
+        <h3>Carga Operativa por Técnico / Responsable</h3>
+        <span>Tickets abiertos y horas técnicas acumuladas en OT</span>
+      </div>
+      <div class="table-scroll">
+        <table class="saas-table">
+          <thead>
+            <tr>
+              <th>Responsable</th>
+              <th>Estado</th>
+              <th>Tickets Abiertos</th>
+              <th>OT Totales</th>
+              <th>Horas Técnicas</th>
+            </tr>
+          </thead>
+          <tbody>${filasCarga}</tbody>
+        </table>
+      </div>
+    `;
+  }
+}
+
+function renderizarAlertasCampana(ahora = new Date()) {
+  if (!dom.badgeTopbarAlertas || !dom.alertsPopoverList) return;
+  const res = calcularAlertasEnVivo(
+    {
+      tickets: estadoPanel.tickets,
+      cotizaciones: estadoPanel.cotizaciones
+    },
+    ahora
+  );
+
+  if (res.total > 0) {
+    dom.badgeTopbarAlertas.textContent = res.total > 99 ? '99+' : String(res.total);
+    dom.badgeTopbarAlertas.classList.remove('oculto');
+  } else {
+    dom.badgeTopbarAlertas.classList.add('oculto');
+  }
+
+  if (dom.alertsPopoverResumen) {
+    dom.alertsPopoverResumen.textContent = `${res.total} alerta(s) activa(s)`;
+  }
+
+  if (!res.alertas.length) {
+    dom.alertsPopoverList.innerHTML =
+      '<div style="padding: 16px; text-align: center; font-size: 0.8rem; color: var(--text-muted);">Todo al día. No hay alertas activas.</div>';
+    return;
+  }
+
+  dom.alertsPopoverList.innerHTML = res.alertas
+    .slice(0, 20)
+    .map(
+      (al) => `
+      <button
+        type="button"
+        class="alert-popover-item ${escaparHtml(al.severidad)}"
+        data-alert-modulo="${escaparHtml(al.modulo)}"
+        data-alert-ref="${escaparHtml(al.refId)}"
+      >
+        <strong>${escaparHtml(al.titulo)}</strong>
+        <span>${escaparHtml(al.detalle)}</span>
+      </button>
+    `
+    )
+    .join('');
 }
 
 function sincronizarOpcionesArea() {
@@ -854,6 +987,27 @@ async function renderizarConfiguracion() {
   if (dom.empEmail) dom.empEmail.value = emp.email || '';
   if (dom.empDatosBancarios) dom.empDatosBancarios.value = emp.datosBancarios || '';
   if (dom.empPiePagina) dom.empPiePagina.value = emp.piePagina || '';
+
+  if (dom.listaTecnicosConfig) {
+    dom.listaTecnicosConfig.innerHTML = estadoPanel.tecnicos.length
+      ? estadoPanel.tecnicos
+          .map((tec) => {
+            const activo = tec.estado === ESTADOS_TECNICO.ACTIVO;
+            return `
+              <div class="template-item-row">
+                <div>
+                  <strong>${escaparHtml(tec.nombre)} <span class="badge ${activo ? 'badge-crm-activo' : 'badge-etapa-nulo'}" style="margin-left: 6px;">${escaparHtml(tec.estado)}</span></strong>
+                  <p>${escaparHtml(tec.especialidad)} · <code>${escaparHtml(tec.id)}</code></p>
+                </div>
+                <button type="button" class="btn-action ${activo ? '' : 'btn-action-extender'}" data-toggle-tecnico="${escaparHtml(tec.id)}">
+                  ${activo ? 'Desactivar' : 'Activar'}
+                </button>
+              </div>
+            `;
+          })
+          .join('')
+      : '<div class="empty-state"><strong>Sin técnicos registrados</strong><span>Agrega al menos un responsable abajo.</span></div>';
+  }
 }
 
 function renderizarDetalleDrawer() {
@@ -887,6 +1041,7 @@ function renderizarDetalleDrawer() {
   dom.drawerTicketMeta.innerHTML = `
     <div class="drawer-meta-item"><span>Solicitante</span><strong>${escaparHtml(ticket.nombre_apellido)}</strong></div>
     <div class="drawer-meta-item"><span>Código / Área</span><strong>${escaparHtml(ticket.user_id)} · ${escaparHtml(ticket.area_trabajo)}</strong></div>
+    <div class="drawer-meta-item"><span>Técnico asignado</span><strong>${escaparHtml(ticket.tecnicoAsignado || 'Sin asignar')}</strong></div>
     <div class="drawer-meta-item"><span>Creado (Santiago)</span><strong>${escaparHtml(formatearFechaSantiago(evalPlazo.creadoEn))}</strong></div>
     <div class="drawer-meta-item"><span>Vencimiento SLA</span><strong>${escaparHtml(formatearFechaSantiago(evalPlazo.venceEn))}</strong></div>
     <div class="drawer-meta-item"><span>Tope estricto 48 h</span><strong>${escaparHtml(formatearFechaSantiago(evalPlazo.limiteMaximoEn))}</strong></div>
@@ -977,6 +1132,19 @@ function renderizarDetalleDrawer() {
     dom.drawerSelectEtapa.disabled = true;
   }
 
+  if (dom.drawerSelectTecnico) {
+    const activos = estadoPanel.tecnicos.filter((t) => t?.estado === ESTADOS_TECNICO.ACTIVO).map((t) => t.nombre);
+    const actual = String(ticket.tecnicoAsignado || '').trim();
+    if (actual && !activos.includes(actual)) {
+      activos.unshift(actual);
+    }
+    dom.drawerSelectTecnico.innerHTML = [
+      '<option value="">— Sin asignar —</option>',
+      ...activos.map((n) => `<option value="${escaparHtml(n)}">${escaparHtml(n)}</option>`)
+    ].join('');
+    dom.drawerSelectTecnico.value = actual;
+  }
+
   dom.drawerActionButtons.innerHTML = esPendiente
     ? `
       <button type="button" class="btn-action btn-action-extender" data-accion="extender" data-id="${escaparHtml(ticket.ticket_id)}" ${evalPlazo.puedeExtender ? '' : 'disabled'}>
@@ -1042,6 +1210,7 @@ function renderizarTodo() {
   }
 
   renderizarAlertaVencidos(clasificacion.vencidos24h, ahora);
+  renderizarAlertasCampana(ahora);
   renderizarDashboard(metricas);
   renderizarVistaTickets(clasificacion, ahora);
   controladorCrm.renderizarCrm();
@@ -1454,6 +1623,9 @@ async function iniciarPanelSoporte() {
   if (typeof estadoPanel.desuscribirEmpresa === 'function') {
     estadoPanel.desuscribirEmpresa();
   }
+  if (typeof estadoPanel.desuscribirEquipoTecnico === 'function') {
+    estadoPanel.desuscribirEquipoTecnico();
+  }
 
   estadoPanel.desuscribirListener = await escucharTodosLosTickets(
     ({ tickets, metadata, modo }) => {
@@ -1509,6 +1681,7 @@ async function iniciarPanelSoporte() {
       estadoPanel.ordenesTrabajo = ordenes;
       controladorErpComercial.renderizarErpComercial();
       controladorCrm.renderizarCrm();
+      renderizarDashboard(calcularMetricasMensuales(estadoPanel.tickets, new Date()));
     },
     (error) => {
       console.error('[Workspace] Error al escuchar órdenes de trabajo:', error);
@@ -1520,6 +1693,7 @@ async function iniciarPanelSoporte() {
       estadoPanel.cotizaciones = cotizaciones;
       controladorErpComercial.renderizarErpComercial();
       controladorCrm.renderizarCrm();
+      renderizarAlertasCampana(new Date());
     },
     (error) => {
       console.error('[Workspace] Error al escuchar cotizaciones:', error);
@@ -1535,6 +1709,20 @@ async function iniciarPanelSoporte() {
     },
     (error) => {
       console.error('[Workspace] Error al escuchar configuración de empresa:', error);
+    }
+  );
+
+  estadoPanel.desuscribirEquipoTecnico = await escucharConfigEquipoTecnico(
+    ({ tecnicos }) => {
+      estadoPanel.tecnicos = tecnicos;
+      renderizarDashboard(calcularMetricasMensuales(estadoPanel.tickets, new Date()));
+      renderizarDetalleDrawer();
+      if (estadoPanel.vistaActual === 'configuracion') {
+        renderizarConfiguracion();
+      }
+    },
+    (error) => {
+      console.error('[Workspace] Error al escuchar equipo técnico:', error);
     }
   );
 
@@ -1578,6 +1766,10 @@ function bloquearPanelSoporte() {
   if (typeof estadoPanel.desuscribirEmpresa === 'function') {
     estadoPanel.desuscribirEmpresa();
     estadoPanel.desuscribirEmpresa = null;
+  }
+  if (typeof estadoPanel.desuscribirEquipoTecnico === 'function') {
+    estadoPanel.desuscribirEquipoTecnico();
+    estadoPanel.desuscribirEquipoTecnico = null;
   }
   if (estadoPanel.intervaloReloj) {
     clearInterval(estadoPanel.intervaloReloj);
@@ -1674,6 +1866,45 @@ function enlazarEventos() {
   // Exportación CSV desde Topbar o Tickets
   dom.btnTopbarExportCsv.addEventListener('click', exportarTicketsFiltradosCsv);
   dom.btnTicketsExportCsv.addEventListener('click', exportarTicketsFiltradosCsv);
+
+  // Campana de Alertas en Vivo
+  dom.btnTopbarAlertas?.addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (!dom.popoverAlertasTopbar) return;
+    const oculto = dom.popoverAlertasTopbar.classList.toggle('oculto');
+    dom.btnTopbarAlertas.setAttribute('aria-expanded', oculto ? 'false' : 'true');
+  });
+
+  document.addEventListener('click', (event) => {
+    if (
+      dom.popoverAlertasTopbar &&
+      !dom.popoverAlertasTopbar.classList.contains('oculto') &&
+      !dom.popoverAlertasTopbar.contains(event.target) &&
+      event.target !== dom.btnTopbarAlertas
+    ) {
+      dom.popoverAlertasTopbar.classList.add('oculto');
+      dom.btnTopbarAlertas?.setAttribute('aria-expanded', 'false');
+    }
+  });
+
+  dom.alertsPopoverList?.addEventListener('click', (event) => {
+    const item = event.target.closest('[data-alert-modulo][data-alert-ref]');
+    if (!item) return;
+    const modulo = item.dataset.alertModulo;
+    const refId = item.dataset.alertRef;
+    dom.popoverAlertasTopbar?.classList.add('oculto');
+    dom.btnTopbarAlertas?.setAttribute('aria-expanded', 'false');
+
+    if (modulo === 'tickets') {
+      cambiarVista('tickets');
+      abrirDrawerDetalle(refId);
+    } else if (modulo === 'cotizaciones') {
+      cambiarVista('erp');
+      controladorErpComercial.cambiarSubtab('cotizaciones');
+      const cot = estadoPanel.cotizaciones.find((c) => (c.id || c.codigo) === refId);
+      if (cot) controladorErpComercial.abrirModalCotizacion(cot);
+    }
+  });
 
   // Alerta SLA >24h
   dom.btnIrPendientesAlerta.addEventListener('click', () => {
@@ -1869,8 +2100,28 @@ function enlazarEventos() {
       clienteRut: cli ? cli.rut : '',
       ticketId: ticket.ticket_id,
       equipoCodigo: ticket.equipoCodigo || '',
+      tecnicoAsignado: ticket.tecnicoAsignado || '',
       diagnosticoYTrabajos: `${ticket.titulo}\n${ticket.descripcion || ''}`.trim()
     });
+  });
+
+  dom.btnDrawerAsignarTecnico?.addEventListener('click', async () => {
+    const ticket = estadoPanel.tickets.find((t) => t.ticket_id === estadoPanel.ticketDetalleId);
+    if (!ticket || !dom.drawerSelectTecnico) return;
+    const tecnicoNombre = dom.drawerSelectTecnico.value;
+    dom.btnDrawerAsignarTecnico.disabled = true;
+    try {
+      await asignarTecnicoATicket({ ticket, tecnicoNombre });
+      mostrarFeedback(
+        dom.drawerFeedback,
+        'success',
+        tecnicoNombre ? `Ticket asignado a ${tecnicoNombre}.` : 'Se quitó el técnico asignado del ticket.'
+      );
+    } catch (error) {
+      mostrarFeedback(dom.drawerFeedback, 'error', error.message || 'No se pudo asignar el técnico.');
+    } finally {
+      dom.btnDrawerAsignarTecnico.disabled = false;
+    }
   });
 
   dom.btnTicketCrearCotizacion?.addEventListener('click', () => {
@@ -2013,6 +2264,119 @@ function enlazarEventos() {
     }
   });
 
+  // Configuración: Equipo Técnico / Operadores
+  dom.formNuevoTecnico?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    mostrarFeedback(dom.tecnicosFeedback, '', '');
+    const val = validarDatosTecnico({
+      nombre: dom.tecNombre.value,
+      especialidad: dom.tecEspecialidad.value,
+      estado: dom.tecEstado.value
+    });
+    if (!val.valido) {
+      mostrarFeedback(dom.tecnicosFeedback, 'error', val.errores.join(' '));
+      return;
+    }
+
+    const existe = estadoPanel.tecnicos.some(
+      (t) => t.nombre.toLowerCase() === val.datosLimpios.nombre.toLowerCase()
+    );
+    if (existe) {
+      mostrarFeedback(dom.tecnicosFeedback, 'error', 'Ya existe un técnico registrado con ese nombre.');
+      return;
+    }
+
+    const nuevaLista = [
+      ...estadoPanel.tecnicos,
+      {
+        id: generarCodigoTecnico(estadoPanel.tecnicos),
+        ...val.datosLimpios
+      }
+    ];
+
+    dom.btnAgregarTecnico.disabled = true;
+    try {
+      const res = await guardarConfigEquipoTecnico(nuevaLista);
+      estadoPanel.tecnicos = res.tecnicos;
+      dom.formNuevoTecnico.reset();
+      renderizarConfiguracion();
+      mostrarFeedback(dom.tecnicosFeedback, 'success', `Técnico ${val.datosLimpios.nombre} agregado al equipo.`);
+    } catch (err) {
+      mostrarFeedback(dom.tecnicosFeedback, 'error', err.message || 'No se pudo guardar el técnico.');
+    } finally {
+      dom.btnAgregarTecnico.disabled = false;
+    }
+  });
+
+  dom.listaTecnicosConfig?.addEventListener('click', async (event) => {
+    const btnToggle = event.target.closest('[data-toggle-tecnico]');
+    if (!btnToggle) return;
+    const idTec = btnToggle.dataset.toggleTecnico;
+    const nuevaLista = estadoPanel.tecnicos.map((t) =>
+      t.id === idTec
+        ? {
+            ...t,
+            estado: t.estado === ESTADOS_TECNICO.ACTIVO ? ESTADOS_TECNICO.INACTIVO : ESTADOS_TECNICO.ACTIVO
+          }
+        : t
+    );
+
+    btnToggle.disabled = true;
+    try {
+      const res = await guardarConfigEquipoTecnico(nuevaLista);
+      estadoPanel.tecnicos = res.tecnicos;
+      renderizarConfiguracion();
+      mostrarFeedback(dom.tecnicosFeedback, 'success', 'Estado del técnico actualizado.');
+    } catch (err) {
+      mostrarFeedback(dom.tecnicosFeedback, 'error', err.message || 'No se pudo actualizar el estado.');
+      btnToggle.disabled = false;
+    }
+  });
+
+  // Configuración: Respaldo y Portabilidad JSON
+  dom.btnExportarBackupJson?.addEventListener('click', () => {
+    const backup = construirBackupJson(estadoPanel, new Date());
+    const fechaClave = obtenerClaveDiaSantiago(new Date());
+    const blob = new Blob([JSON.stringify(backup, null, 2)], { type: 'application/json;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const enlace = document.createElement('a');
+    enlace.href = url;
+    enlace.download = `backup-erp-${fechaClave}.json`;
+    document.body.appendChild(enlace);
+    enlace.click();
+    document.body.removeChild(enlace);
+    URL.revokeObjectURL(url);
+    mostrarFeedback(dom.backupFeedback, 'success', `Backup exportado: backup-erp-${fechaClave}.json.`);
+  });
+
+  dom.btnRestaurarBackupJson?.addEventListener('click', async () => {
+    mostrarFeedback(dom.backupFeedback, '', '');
+    const archivo = dom.inputRestaurarBackup?.files?.[0];
+    if (!archivo) {
+      mostrarFeedback(dom.backupFeedback, 'error', 'Selecciona primero un archivo .json de respaldo.');
+      return;
+    }
+
+    dom.btnRestaurarBackupJson.disabled = true;
+    dom.btnRestaurarBackupJson.textContent = 'Restaurando...';
+    try {
+      const texto = await archivo.text();
+      const res = await restaurarBackupCompleto(texto);
+      const r = res.restaurados;
+      mostrarFeedback(
+        dom.backupFeedback,
+        'success',
+        `Respaldo restaurado (${r.tickets} tickets, ${r.clientes} clientes, ${r.equipos} equipos, ${r.ordenes_trabajo} OT, ${r.cotizaciones} cotizaciones${res.omitidos ? `, ${res.omitidos} omitidos` : ''}).`
+      );
+      dom.inputRestaurarBackup.value = '';
+    } catch (err) {
+      mostrarFeedback(dom.backupFeedback, 'error', err.message || 'El archivo de respaldo no es válido.');
+    } finally {
+      dom.btnRestaurarBackupJson.disabled = false;
+      dom.btnRestaurarBackupJson.textContent = 'Restaurar Backup (.json)';
+    }
+  });
+
   // Modal Estado
   dom.modalEstadoTemplates.addEventListener('click', (event) => {
     const btn = event.target.closest('[data-modal-plantilla]');
@@ -2086,6 +2450,9 @@ function enlazarEventos() {
 }
 
 async function inicializarSoporte() {
+  if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  }
   capturarElementos();
   enlazarEventos();
 
