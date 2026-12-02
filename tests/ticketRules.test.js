@@ -10,6 +10,25 @@
  */
 
 import {
+  ESTADOS_COTIZACION,
+  ESTADOS_OT,
+  TIPOS_TRABAJO_OT,
+  calcularCostoMaterialesOt,
+  calcularMetricasCotizaciones,
+  calcularMetricasOt,
+  calcularSubtotalLineaCotizacion,
+  calcularTotalesCotizacion,
+  construirDocumentoCotizacion,
+  construirDocumentoOt,
+  esCodigoCotizacionValido,
+  esCodigoOtValido,
+  formatearClp,
+  generarCodigoCotizacion,
+  generarCodigoOt,
+  generarCsvCotizaciones,
+  generarCsvOrdenesTrabajo
+} from '../src/modules/erp/erpRules.js';
+import {
   ESTADOS_CLIENTE_CRM,
   TIPOS_BITACORA_CRM,
   calcularMetricasCrm,
@@ -564,6 +583,124 @@ export function ejecutarPruebasTicketRules() {
     assert(csvCli.startsWith('\uFEFFCódigo;Razón Social / Cliente;RUT;'), 'CSV clientes incluye BOM y encabezados');
     assert(csvCli.includes('CLI-0001;Constructora Andina SpA;76.000.000-0'), 'CSV clientes incluye datos del cliente');
     assert(csvCli.includes(';3;1;4;'), 'CSV clientes incluye conteos de equipos y tickets');
+  });
+
+  // --- ERP Fase 3: Órdenes de Trabajo (OT) y Cotizaciones CLP ---
+  prueba('ERP: cálculos financieros CLP (descuentos, Neto, IVA 19%, Total) y formateo', () => {
+    assertIgual(formatearClp(1250000), '$1.250.000', 'Formatea CLP con separador de miles');
+    assertIgual(
+      calcularSubtotalLineaCotizacion({ descripcion: 'Router', cantidad: 2, precioUnitario: 50000, descuentoPct: 10 }),
+      90000,
+      'Aplica 10% descuento sobre 2 x 50.000 = 90.000'
+    );
+
+    const tot = calcularTotalesCotizacion([
+      { descripcion: 'Servicio mantención', cantidad: 1, precioUnitario: 100000, descuentoPct: 0 },
+      { descripcion: 'Cableado estructurado', cantidad: 2, precioUnitario: 25000, descuentoPct: 20 } // 40.000
+    ]);
+    assertIgual(tot.subtotalNeto, 140000, 'Subtotal neto = 140.000');
+    assertIgual(tot.iva19, 26600, 'IVA 19% = 26.600');
+    assertIgual(tot.totalBruto, 166600, 'Total bruto = 166.600');
+
+    // Redondeo entero en CLP
+    const totRedondeo = calcularTotalesCotizacion([
+      { descripcion: 'Ítem con IVA decimal', cantidad: 1, precioUnitario: 1234, descuentoPct: 0 }
+    ]);
+    assertIgual(totRedondeo.iva19, 234, 'IVA 19% redondeado a entero CLP (234.46 -> 234)');
+    assertIgual(totRedondeo.totalBruto, 1468, 'Total bruto entero CLP');
+  });
+
+  prueba('ERP: correlativos OT-0001 / COT-0001, constructores, métricas comerciales y CSV', () => {
+    assertIgual(generarCodigoOt([]), 'OT-0001', 'Primera OT debe ser OT-0001');
+    assertIgual(generarCodigoOt([{ codigo: 'OT-0001' }, { codigo: 'OT-0004' }]), 'OT-0005', 'Correlativo OT-0005');
+    assert(esCodigoOtValido('OT-0001'), 'Código OT-0001 válido');
+    assert(!esCodigoOtValido('OT-12'), 'Rechaza OT corto');
+
+    assertIgual(generarCodigoCotizacion([]), 'COT-0001', 'Primera cotización debe ser COT-0001');
+    assertIgual(generarCodigoCotizacion([{ codigo: 'COT-0002' }]), 'COT-0003', 'Correlativo COT-0003');
+    assert(esCodigoCotizacionValido('COT-0001'), 'Código COT-0001 válido');
+    assert(!esCodigoCotizacionValido('COT-99'), 'Rechaza COT corto');
+
+    const ahora = new Date('2026-12-02T15:00:00Z');
+    const ot1 = construirDocumentoOt(
+      {
+        codigo: 'OT-0001',
+        clienteId: 'CLI-0001',
+        clienteNombre: 'Servicios Andinos SpA',
+        clienteRut: '76.000.000-0',
+        ticketId: 'TCK-1',
+        equipoCodigo: 'EQ-0001',
+        tecnicoAsignado: 'Adolfo Rojas',
+        tipoTrabajo: TIPOS_TRABAJO_OT[0],
+        estado: ESTADOS_OT.COMPLETADA,
+        fechaProgramada: '2026-12-02',
+        horasTecnicas: 2.5,
+        materialesUsados: [
+          { descripcion: 'Conector RJ45', cantidad: 4, costoUnitario: 500 },
+          { descripcion: 'Patchcord Cat6', cantidad: 1, costoUnitario: 3500 }
+        ],
+        diagnosticoYTrabajos: 'Reemplazo de conector dañado y certificación.'
+      },
+      ahora,
+      (d) => d.toISOString()
+    );
+    assertIgual(calcularCostoMaterialesOt(ot1.materialesUsados), 5500, 'Costo materiales OT = 5.500');
+
+    const ot2 = construirDocumentoOt(
+      {
+        codigo: 'OT-0002',
+        clienteNombre: 'Cliente 2',
+        tecnicoAsignado: 'Soporte',
+        tipoTrabajo: TIPOS_TRABAJO_OT[1],
+        estado: ESTADOS_OT.PENDIENTE,
+        horasTecnicas: 1.5,
+        diagnosticoYTrabajos: 'Instalación inicial.'
+      },
+      ahora,
+      (d) => d.toISOString()
+    );
+    const kpisOt = calcularMetricasOt([ot1, ot2], ahora);
+    assertIgual(kpisOt.pendientes, 1, '1 OT pendiente');
+    assertIgual(kpisOt.completadasMes, 1, '1 OT completada del mes');
+    assertIgual(kpisOt.horasTecnicasTotal, 4, 'Total horas técnicas = 4');
+
+    const cot1 = construirDocumentoCotizacion(
+      {
+        codigo: 'COT-0001',
+        clienteId: 'CLI-0001',
+        clienteNombre: 'Servicios Andinos SpA',
+        clienteRut: '76.000.000-0',
+        estado: ESTADOS_COTIZACION.APROBADA,
+        validezDias: 15,
+        items: [{ descripcion: 'Soporte mensual', cantidad: 1, precioUnitario: 100000, descuentoPct: 0 }]
+      },
+      ahora,
+      (d) => d.toISOString()
+    );
+    const cot2 = construirDocumentoCotizacion(
+      {
+        codigo: 'COT-0002',
+        clienteNombre: 'Cliente 2',
+        estado: ESTADOS_COTIZACION.RECHAZADA,
+        items: [{ descripcion: 'Visita', cantidad: 1, precioUnitario: 50000, descuentoPct: 0 }]
+      },
+      ahora,
+      (d) => d.toISOString()
+    );
+    const kpisCot = calcularMetricasCotizaciones([cot1, cot2], ahora);
+    assertIgual(kpisCot.totalCotizadoMesClp, 119000, 'Total cotizado mes excluye rechazadas (119.000)');
+    assertIgual(kpisCot.aprobadas, 1, '1 cotización aprobada');
+    assertIgual(kpisCot.tasaCierrePct, 50, 'Tasa de cierre 1/2 = 50%');
+    assertIgual(kpisCot.pendientesFacturar, 1, '1 pendiente de facturar');
+    assertIgual(kpisCot.montoPendienteFacturarClp, 119000, 'Monto pendiente de facturar = 119.000');
+
+    const csvCot = generarCsvCotizaciones([cot1]);
+    assert(csvCot.startsWith('\uFEFFCódigo;Cliente;RUT;'), 'CSV cotizaciones incluye BOM');
+    assert(csvCot.includes(';100000;19000;119000;'), 'CSV cotizaciones incluye Neto, IVA y Total');
+
+    const csvOt = generarCsvOrdenesTrabajo([ot1]);
+    assert(csvOt.startsWith('\uFEFFCódigo;Cliente;RUT;'), 'CSV OT incluye BOM');
+    assert(csvOt.includes(';2.5;5500;'), 'CSV OT incluye horas y costo materiales');
   });
 
   const aprobadas = casos.filter((c) => c.ok).length;

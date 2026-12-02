@@ -408,71 +408,215 @@
 
         <!-- Vista 4: Operaciones e Inventario (ERP) -->
         <section id="vista-erp" class="panel-vista oculto" aria-label="Operaciones e Inventario ERP">
-          <div id="erp-metrics-grid" class="erp-kpis-grid"></div>
+          <div class="crm-subtabs" role="tablist" aria-label="Submódulos de Operaciones y Comercial">
+            <button id="btn-erp-subtab-inventario" type="button" class="crm-subtab-btn activo" data-erp-subtab="inventario" role="tab" aria-selected="true">
+              Inventario de Equipos
+            </button>
+            <button id="btn-erp-subtab-ot" type="button" class="crm-subtab-btn" data-erp-subtab="ot" role="tab" aria-selected="false">
+              Órdenes de Trabajo (OT)
+            </button>
+            <button id="btn-erp-subtab-cotizaciones" type="button" class="crm-subtab-btn" data-erp-subtab="cotizaciones" role="tab" aria-selected="false">
+              Cotizaciones (Comercial)
+            </button>
+          </div>
 
-          <div class="tickets-toolbar-card" style="margin-top: 14px;">
-            <div class="tickets-toolbar-top">
-              <div style="flex: 1 1 260px; min-width: 220px;">
-                <input
-                  id="erp-buscar"
-                  class="search-input"
-                  type="search"
-                  placeholder="Buscar por EQ-XXXX, marca, modelo, N° serie o USR-XXXXXX..."
-                  aria-label="Buscar en inventario de equipos"
-                >
+          <!-- Submódulo 4A: Inventario de Equipos -->
+          <div id="erp-panel-inventario">
+            <div id="erp-metrics-grid" class="erp-kpis-grid"></div>
+
+            <div class="tickets-toolbar-card" style="margin-top: 14px;">
+              <div class="tickets-toolbar-top">
+                <div style="flex: 1 1 260px; min-width: 220px;">
+                  <input
+                    id="erp-buscar"
+                    class="search-input"
+                    type="search"
+                    placeholder="Buscar por EQ-XXXX, marca, modelo, N° serie o USR-XXXXXX..."
+                    aria-label="Buscar en inventario de equipos"
+                  >
+                </div>
+                <div class="tickets-toolbar-filters">
+                  <button id="btn-erp-nuevo-equipo" type="button" class="btn-primary">
+                    + Registrar Equipo
+                  </button>
+                  <button id="btn-erp-export-csv" type="button" class="btn-secondary">
+                    Exportar Inventario CSV
+                  </button>
+                </div>
               </div>
+
               <div class="tickets-toolbar-filters">
-                <button id="btn-erp-nuevo-equipo" type="button" class="btn-primary">
-                  + Registrar Equipo
-                </button>
-                <button id="btn-erp-export-csv" type="button" class="btn-secondary">
-                  Exportar Inventario CSV
-                </button>
+                <select id="erp-filtro-estado" class="filter-select" aria-label="Filtrar inventario por estado">
+                  <option value="todos">Estado: Todos</option>
+                  <option value="Disponible">Disponible</option>
+                  <option value="Asignado">Asignado</option>
+                  <option value="En Reparación">En Reparación</option>
+                  <option value="De Baja">De Baja</option>
+                </select>
+
+                <select id="erp-filtro-categoria" class="filter-select" aria-label="Filtrar inventario por categoría">
+                  <option value="todas">Categoría: Todas</option>
+                  <option value="Notebook">Notebook</option>
+                  <option value="PC Escritorio">PC Escritorio</option>
+                  <option value="Monitor">Monitor</option>
+                  <option value="Impresora / Plotter">Impresora / Plotter</option>
+                  <option value="Redes / Antena">Redes / Antena</option>
+                  <option value="Smartphone / Tablet">Smartphone / Tablet</option>
+                  <option value="Periférico / Otro">Periférico / Otro</option>
+                </select>
+
+                <span id="erp-resultados-count" class="field-hint" style="margin-left: auto;">0 equipo(s)</span>
               </div>
             </div>
 
-            <div class="tickets-toolbar-filters">
-              <select id="erp-filtro-estado" class="filter-select" aria-label="Filtrar inventario por estado">
-                <option value="todos">Estado: Todos</option>
-                <option value="Disponible">Disponible</option>
-                <option value="Asignado">Asignado</option>
-                <option value="En Reparación">En Reparación</option>
-                <option value="De Baja">De Baja</option>
-              </select>
+            <div id="erp-feedback" class="feedback oculto" style="margin-top: 12px;" role="status"></div>
 
-              <select id="erp-filtro-categoria" class="filter-select" aria-label="Filtrar inventario por categoría">
-                <option value="todas">Categoría: Todas</option>
-                <option value="Notebook">Notebook</option>
-                <option value="PC Escritorio">PC Escritorio</option>
-                <option value="Monitor">Monitor</option>
-                <option value="Impresora / Plotter">Impresora / Plotter</option>
-                <option value="Redes / Antena">Redes / Antena</option>
-                <option value="Smartphone / Tablet">Smartphone / Tablet</option>
-                <option value="Periférico / Otro">Periférico / Otro</option>
-              </select>
-
-              <span id="erp-resultados-count" class="field-hint" style="margin-left: auto;">0 equipo(s)</span>
+            <div class="tickets-table-card" style="margin-top: 14px;">
+              <div class="table-scroll">
+                <table class="saas-table">
+                  <thead>
+                    <tr>
+                      <th>Código</th>
+                      <th>Equipo</th>
+                      <th>N° de Serie</th>
+                      <th>Estado</th>
+                      <th>Asignado a</th>
+                      <th>Tickets</th>
+                      <th>Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody id="erp-tabla-body"></tbody>
+                </table>
+              </div>
             </div>
           </div>
 
-          <div id="erp-feedback" class="feedback oculto" style="margin-top: 12px;" role="status"></div>
+          <!-- Submódulo 4B: Órdenes de Trabajo (OT) -->
+          <div id="erp-panel-ot" class="oculto">
+            <div id="ot-metrics-grid" class="erp-kpis-grid"></div>
 
-          <div class="tickets-table-card" style="margin-top: 14px;">
-            <div class="table-scroll">
-              <table class="saas-table">
-                <thead>
-                  <tr>
-                    <th>Código</th>
-                    <th>Equipo</th>
-                    <th>N° de Serie</th>
-                    <th>Estado</th>
-                    <th>Asignado a</th>
-                    <th>Tickets</th>
-                    <th>Acciones</th>
-                  </tr>
-                </thead>
-                <tbody id="erp-tabla-body"></tbody>
-              </table>
+            <div class="tickets-toolbar-card" style="margin-top: 14px;">
+              <div class="tickets-toolbar-top">
+                <div style="flex: 1 1 260px; min-width: 220px;">
+                  <input
+                    id="ot-buscar"
+                    class="search-input"
+                    type="search"
+                    placeholder="Buscar por OT-XXXX, cliente, técnico, ticket o equipo..."
+                    aria-label="Buscar Órdenes de Trabajo"
+                  >
+                </div>
+                <div class="tickets-toolbar-filters">
+                  <button id="btn-ot-nueva" type="button" class="btn-primary">
+                    + Nueva Orden de Trabajo
+                  </button>
+                  <button id="btn-ot-export-csv" type="button" class="btn-secondary">
+                    Exportar OT CSV
+                  </button>
+                </div>
+              </div>
+
+              <div class="tickets-toolbar-filters">
+                <select id="ot-filtro-tipo" class="filter-select" aria-label="Filtrar OT por tipo de trabajo">
+                  <option value="todos">Tipo: Todos</option>
+                  <option value="Soporte en Terreno">Soporte en Terreno</option>
+                  <option value="Instalación / Proyecto">Instalación / Proyecto</option>
+                  <option value="Mantención Preventiva">Mantención Preventiva</option>
+                  <option value="Laboratorio">Laboratorio</option>
+                </select>
+
+                <select id="ot-filtro-estado" class="filter-select" aria-label="Filtrar OT por estado">
+                  <option value="todos">Estado: Todos</option>
+                  <option value="Pendiente">Pendiente</option>
+                  <option value="En Ejecución">En Ejecución</option>
+                  <option value="Completada">Completada</option>
+                  <option value="Facturada">Facturada</option>
+                </select>
+
+                <span id="ot-resultados-count" class="field-hint" style="margin-left: auto;">0 orden(es)</span>
+              </div>
+            </div>
+
+            <div id="ot-feedback" class="feedback oculto" style="margin-top: 12px;" role="status"></div>
+
+            <div class="tickets-table-card" style="margin-top: 14px;">
+              <div class="table-scroll">
+                <table class="saas-table">
+                  <thead>
+                    <tr>
+                      <th>Código OT</th>
+                      <th>Cliente / RUT</th>
+                      <th>Ticket / Equipo</th>
+                      <th>Tipo</th>
+                      <th>Técnico / Costos</th>
+                      <th>Estado</th>
+                      <th>Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody id="ot-tabla-body"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- Submódulo 4C: Cotizaciones Comerciales (CLP) -->
+          <div id="erp-panel-cotizaciones" class="oculto">
+            <div id="cot-metrics-grid" class="erp-kpis-grid"></div>
+
+            <div class="tickets-toolbar-card" style="margin-top: 14px;">
+              <div class="tickets-toolbar-top">
+                <div style="flex: 1 1 260px; min-width: 220px;">
+                  <input
+                    id="cot-buscar"
+                    class="search-input"
+                    type="search"
+                    placeholder="Buscar por COT-XXXX, cliente, RUT, contacto o referencia..."
+                    aria-label="Buscar Cotizaciones"
+                  >
+                </div>
+                <div class="tickets-toolbar-filters">
+                  <button id="btn-cot-nueva" type="button" class="btn-primary">
+                    + Nueva Cotización
+                  </button>
+                  <button id="btn-cot-export-csv" type="button" class="btn-secondary">
+                    Exportar Cotizaciones CSV
+                  </button>
+                </div>
+              </div>
+
+              <div class="tickets-toolbar-filters">
+                <select id="cot-filtro-estado" class="filter-select" aria-label="Filtrar cotizaciones por estado">
+                  <option value="todos">Estado: Todos</option>
+                  <option value="Borrador">Borrador</option>
+                  <option value="Enviada">Enviada</option>
+                  <option value="Aprobada">Aprobada</option>
+                  <option value="Rechazada">Rechazada</option>
+                  <option value="Facturada">Facturada</option>
+                </select>
+
+                <span id="cot-resultados-count" class="field-hint" style="margin-left: auto;">0 cotización(es)</span>
+              </div>
+            </div>
+
+            <div id="cot-feedback" class="feedback oculto" style="margin-top: 12px;" role="status"></div>
+
+            <div class="tickets-table-card" style="margin-top: 14px;">
+              <div class="table-scroll">
+                <table class="saas-table">
+                  <thead>
+                    <tr>
+                      <th>Código</th>
+                      <th>Cliente / RUT</th>
+                      <th>Fecha</th>
+                      <th>Vigencia</th>
+                      <th>Total Bruto (CLP)</th>
+                      <th>Estado</th>
+                      <th>Acciones</th>
+                    </tr>
+                  </thead>
+                  <tbody id="cot-tabla-body"></tbody>
+                </table>
+              </div>
             </div>
           </div>
         </section>
@@ -528,6 +672,65 @@
                 <button type="submit" class="btn-primary">Guardar plantilla</button>
               </form>
             </article>
+
+            <article class="panel" style="grid-column: 1 / -1;">
+              <div class="panel-header">
+                <div>
+                  <h3 class="panel-title">Datos de Empresa Emisora (Cotizaciones y OT PDF)</h3>
+                  <p class="panel-subtitle">Se muestran en el encabezado y pie de página de tus comprobantes PDF imprimibles.</p>
+                </div>
+              </div>
+
+              <form id="form-config-empresa" class="form-stack" novalidate>
+                <div class="drawer-meta-grid">
+                  <div class="field">
+                    <label for="emp-nombre">Nombre / Razón Social</label>
+                    <input id="emp-nombre" type="text" maxlength="160" placeholder="Ej. NexaDesk Servicios Tecnológicos SpA" required>
+                  </div>
+                  <div class="field">
+                    <label for="emp-rut">RUT Emisor</label>
+                    <input id="emp-rut" type="text" maxlength="24" placeholder="Ej. 76.543.210-K">
+                  </div>
+                </div>
+
+                <div class="drawer-meta-grid">
+                  <div class="field">
+                    <label for="emp-giro">Giro Comercial</label>
+                    <input id="emp-giro" type="text" maxlength="160" placeholder="Ej. Servicios de Soporte TI e Infraestructura">
+                  </div>
+                  <div class="field">
+                    <label for="emp-direccion">Dirección Comercial</label>
+                    <input id="emp-direccion" type="text" maxlength="200" placeholder="Ej. Av. Providencia 1234, Santiago">
+                  </div>
+                </div>
+
+                <div class="drawer-meta-grid">
+                  <div class="field">
+                    <label for="emp-telefono">Teléfono</label>
+                    <input id="emp-telefono" type="text" maxlength="60" placeholder="Ej. +56 2 2000 0000">
+                  </div>
+                  <div class="field">
+                    <label for="emp-email">Email de Contacto</label>
+                    <input id="emp-email" type="text" maxlength="160" placeholder="Ej. contacto@nexadesk.cl">
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label for="emp-datos-bancarios">Datos Bancarios para Transferencia (opcional)</label>
+                  <input id="emp-datos-bancarios" type="text" maxlength="400" placeholder="Ej. Banco Estado · Cta. Corriente 12345678 · pagos@nexadesk.cl">
+                </div>
+
+                <div class="field">
+                  <label for="emp-pie-pagina">Pie de Página / Condiciones por Defecto en Cotizaciones</label>
+                  <textarea id="emp-pie-pagina" rows="2" maxlength="600" placeholder="Ej. Valores netos más IVA 19%. Garantía 30 días."></textarea>
+                </div>
+
+                <div id="empresa-feedback" class="feedback oculto" role="status"></div>
+                <div>
+                  <button id="btn-guardar-config-empresa" type="submit" class="btn-primary">Guardar Datos de Empresa</button>
+                </div>
+              </form>
+            </article>
           </div>
         </section>
       </main>
@@ -563,11 +766,6 @@
         </div>
 
         <div class="drawer-section">
-          <h4>Empresa / Cliente (CRM)</h4>
-          <div id="drawer-ticket-cliente-info" class="drawer-equipo-box"></div>
-        </div>
-
-        <div class="drawer-section">
           <h4>Equipo Asociado</h4>
           <div id="drawer-ticket-equipo-info" class="drawer-equipo-box"></div>
         </div>
@@ -585,6 +783,14 @@
               </select>
             </div>
             <div id="drawer-action-buttons" class="ticket-actions" style="margin-top: 0; padding-top: 0; border-top: none;"></div>
+            <div class="ticket-actions" style="margin-top: 4px; padding-top: 10px; border-top: 1px dashed var(--border-subtle);">
+              <button id="btn-ticket-generar-ot" type="button" class="btn-action btn-action-extender">
+                Generar Orden de Trabajo
+              </button>
+              <button id="btn-ticket-crear-cotizacion" type="button" class="btn-action">
+                Crear Cotización
+              </button>
+            </div>
           </div>
         </div>
 
@@ -977,7 +1183,8 @@
         <button type="button" class="drawer-tab-btn activo" data-crm-360-tab="resumen">Resumen y Contacto</button>
         <button type="button" class="drawer-tab-btn" data-crm-360-tab="equipos">Equipos Asociados</button>
         <button type="button" class="drawer-tab-btn" data-crm-360-tab="tickets">Historial de Tickets</button>
-        <button type="button" class="drawer-tab-btn" data-crm-360-tab="bitacora">Bitácora Comercial / Terreno</button>
+        <button type="button" class="drawer-tab-btn" data-crm-360-tab="comercial">OT y Cotizaciones</button>
+        <button type="button" class="drawer-tab-btn" data-crm-360-tab="bitacora">Bitácora</button>
       </div>
 
       <div id="drawer-cliente-feedback" class="feedback oculto" style="margin: 12px 22px 0;" role="status"></div>
@@ -1120,6 +1327,218 @@
           <button id="btn-confirmar-ticket-cliente" type="submit" class="btn-primary">Crear Ticket</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Modal: Creación / Edición de Orden de Trabajo (OT) -->
+  <div id="modal-ot-form" class="modal-backdrop oculto" role="dialog" aria-modal="true" aria-labelledby="modal-ot-form-titulo">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-header">
+        <h3 id="modal-ot-form-titulo">Nueva Orden de Trabajo (OT)</h3>
+        <button id="btn-cerrar-modal-ot" type="button" class="btn-close" aria-label="Cerrar">×</button>
+      </div>
+
+      <form id="form-modal-ot" class="form-stack" novalidate>
+        <div class="field">
+          <label for="ot-cliente-select">Cliente CRM (autocompleta datos)</label>
+          <select id="ot-cliente-select">
+            <option value="">— Seleccionar cliente CRM (o completar manual) —</option>
+          </select>
+        </div>
+
+        <div class="drawer-meta-grid">
+          <div class="field">
+            <label for="ot-cliente-nombre">Nombre / Razón Social Cliente</label>
+            <input id="ot-cliente-nombre" type="text" maxlength="160" placeholder="Ej. Servicios Andinos SpA" required>
+          </div>
+          <div class="field">
+            <label for="ot-cliente-rut">RUT Cliente</label>
+            <input id="ot-cliente-rut" type="text" maxlength="20" placeholder="Ej. 76.000.000-0">
+          </div>
+        </div>
+
+        <div class="drawer-meta-grid">
+          <div class="field">
+            <label for="ot-ticket-id">Ticket Asociado (opcional)</label>
+            <input id="ot-ticket-id" type="text" maxlength="60" placeholder="Ej. TCK-1234">
+          </div>
+          <div class="field">
+            <label for="ot-equipo-codigo">Equipo Asociado (opcional)</label>
+            <select id="ot-equipo-codigo">
+              <option value="">— Sin equipo asociado —</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="drawer-meta-grid">
+          <div class="field">
+            <label for="ot-tipo">Tipo de Trabajo</label>
+            <select id="ot-tipo" required>
+              <option value="Soporte en Terreno">Soporte en Terreno</option>
+              <option value="Instalación / Proyecto">Instalación / Proyecto</option>
+              <option value="Mantención Preventiva">Mantención Preventiva</option>
+              <option value="Laboratorio">Laboratorio</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="ot-estado">Estado OT</label>
+            <select id="ot-estado" required>
+              <option value="Pendiente">Pendiente</option>
+              <option value="En Ejecución">En Ejecución</option>
+              <option value="Completada">Completada</option>
+              <option value="Facturada">Facturada</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="drawer-meta-grid">
+          <div class="field">
+            <label for="ot-tecnico">Técnico Asignado</label>
+            <input id="ot-tecnico" type="text" maxlength="120" placeholder="Ej. Adolfo Rojas" required>
+          </div>
+          <div class="drawer-meta-grid" style="gap: 8px;">
+            <div class="field">
+              <label for="ot-fecha">Fecha Programada</label>
+              <input id="ot-fecha" type="date">
+            </div>
+            <div class="field">
+              <label for="ot-horas">Horas Técnicas</label>
+              <input id="ot-horas" type="number" min="0" step="0.25" value="1" required>
+            </div>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="ot-diagnostico">Diagnóstico y Trabajos Realizados</label>
+          <textarea id="ot-diagnostico" rows="3" maxlength="4000" placeholder="Detalle de diagnóstico, intervención y pruebas..." required></textarea>
+        </div>
+
+        <div class="field">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+            <span class="field-label" style="margin: 0;">Materiales / Repuestos Usados (Cant. × Costo Unit. CLP)</span>
+            <button id="btn-ot-add-material" type="button" class="btn-action btn-action-extender">+ Agregar material</button>
+          </div>
+          <div id="ot-materiales-list" class="erp-lines-stack"></div>
+          <div class="cot-totals-summary">
+            <span>Total Materiales CLP: <strong id="ot-materiales-total">$0</strong></span>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="ot-observaciones">Observaciones de Cierre (opcional)</label>
+          <input id="ot-observaciones" type="text" maxlength="1000" placeholder="Ej. Equipo queda operativo y validado con cliente">
+        </div>
+
+        <div id="modal-ot-feedback" class="feedback oculto" role="alert"></div>
+        <div class="modal-actions">
+          <button id="btn-cancelar-modal-ot" type="button" class="btn-secondary">Cancelar</button>
+          <button id="btn-confirmar-modal-ot" type="submit" class="btn-primary">Guardar Orden de Trabajo</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Constructor de Cotización (CLP) -->
+  <div id="modal-cot-form" class="modal-backdrop oculto" role="dialog" aria-modal="true" aria-labelledby="modal-cot-form-titulo">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-header">
+        <h3 id="modal-cot-form-titulo">Constructor de Cotización (CLP)</h3>
+        <button id="btn-cerrar-modal-cot" type="button" class="btn-close" aria-label="Cerrar">×</button>
+      </div>
+
+      <form id="form-modal-cot" class="form-stack" novalidate>
+        <div class="field">
+          <label for="cot-cliente-select">Cliente CRM (autocompleta datos)</label>
+          <select id="cot-cliente-select">
+            <option value="">— Seleccionar cliente CRM (o completar manual) —</option>
+          </select>
+        </div>
+
+        <div class="drawer-meta-grid">
+          <div class="field">
+            <label for="cot-cliente-nombre">Nombre / Razón Social Cliente</label>
+            <input id="cot-cliente-nombre" type="text" maxlength="160" placeholder="Ej. Servicios Andinos SpA" required>
+          </div>
+          <div class="field">
+            <label for="cot-cliente-rut">RUT Cliente</label>
+            <input id="cot-cliente-rut" type="text" maxlength="20" placeholder="Ej. 76.000.000-0">
+          </div>
+        </div>
+
+        <div class="drawer-meta-grid">
+          <div class="field">
+            <label for="cot-contacto-nombre">Contacto Destinatario</label>
+            <input id="cot-contacto-nombre" type="text" maxlength="120" placeholder="Ej. Camila Terán">
+          </div>
+          <div class="field">
+            <label for="cot-contacto-email">Email Contacto</label>
+            <input id="cot-contacto-email" type="text" maxlength="160" placeholder="Ej. contacto@cliente.cl">
+          </div>
+        </div>
+
+        <div class="drawer-meta-grid">
+          <div class="field">
+            <label for="cot-origen-ref">Referencia Ticket / OT (opcional)</label>
+            <input id="cot-origen-ref" type="text" maxlength="60" placeholder="Ej. OT-0001 o TCK-1234">
+          </div>
+          <div class="drawer-meta-grid" style="gap: 8px;">
+            <div class="field">
+              <label for="cot-estado">Estado</label>
+              <select id="cot-estado" required>
+                <option value="Borrador">Borrador</option>
+                <option value="Enviada">Enviada</option>
+                <option value="Aprobada">Aprobada</option>
+                <option value="Rechazada">Rechazada</option>
+                <option value="Facturada">Facturada</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="cot-validez-dias">Validez (días)</label>
+              <input id="cot-validez-dias" type="number" min="1" max="365" value="15" required>
+            </div>
+          </div>
+        </div>
+
+        <div class="field">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+            <span class="field-label" style="margin: 0;">Ítems (Descripción · Cant. · Precio Unit. CLP · Desc. %)</span>
+            <button id="btn-cot-add-item" type="button" class="btn-action btn-action-extender">+ Agregar ítem</button>
+          </div>
+          <div id="cot-items-list" class="erp-lines-stack"></div>
+          <div class="cot-totals-summary">
+            <span>Neto: <strong id="cot-live-neto">$0</strong></span>
+            <span>IVA (19%): <strong id="cot-live-iva">$0</strong></span>
+            <span>Total CLP: <strong id="cot-live-total">$0</strong></span>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="cot-condiciones">Condiciones Comerciales</label>
+          <textarea id="cot-condiciones" rows="2" maxlength="1500" placeholder="Ej. Pago 50% al aprobar, 50% contra entrega..."></textarea>
+        </div>
+
+        <div id="modal-cot-feedback" class="feedback oculto" role="alert"></div>
+        <div class="modal-actions">
+          <button id="btn-cancelar-modal-cot" type="button" class="btn-secondary">Cancelar</button>
+          <button id="btn-confirmar-modal-cot" type="submit" class="btn-primary">Guardar Cotización</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal: Vista Previa / Comprobante PDF Limpio (Cotización y OT) -->
+  <div id="modal-documento-pdf" class="modal-backdrop oculto" role="dialog" aria-modal="true" aria-labelledby="pdf-modal-titulo">
+    <div class="pdf-modal-card">
+      <div class="pdf-modal-toolbar">
+        <strong id="pdf-modal-titulo">Vista Previa de Documento PDF</strong>
+        <div style="display: flex; gap: 8px;">
+          <button id="btn-pdf-imprimir" type="button" class="btn-primary">Imprimir / Guardar PDF</button>
+          <button id="btn-pdf-cerrar" type="button" class="btn-secondary">Cerrar</button>
+        </div>
+      </div>
+      <div class="pdf-modal-scroll">
+        <div id="documento-imprimible-area"></div>
+      </div>
     </div>
   </div>
 

@@ -8,6 +8,7 @@
  * - Modal rápido para crear ticket directamente para un cliente desde su Ficha 360°
  */
 
+import { formatearClp } from '../erp/erpRules.js';
 import {
   ESTADOS_TICKET,
   obtenerClaveDiaSantiago,
@@ -49,7 +50,13 @@ export function crearControladorCrm({
   onCambiarAVistaCrm,
   onAbrirTicket,
   onAbrirEquipo,
-  onAbrirModalClaveUsuario
+  onAbrirModalClaveUsuario,
+  onNuevaOtCliente,
+  onNuevaCotizacionCliente,
+  onEditarOt,
+  onEditarCotizacion,
+  onPdfOt,
+  onPdfCotizacion
 }) {
   const crmDom = {};
   const crmEstado = {
@@ -400,7 +407,7 @@ export function crearControladorCrm({
     if (!crmEstado.clienteDetalleId || !crmDom.drawer || crmDom.drawer.classList.contains('oculto')) {
       return;
     }
-    const { clientes = [], usuarios = [], equipos = [], tickets = [] } = getState();
+    const { clientes = [], usuarios = [], equipos = [], tickets = [], ordenesTrabajo = [], cotizaciones = [] } = getState();
     const cliente = clientes.find(
       (c) => (c.id || c.codigo) === crmEstado.clienteDetalleId || c.codigo === crmEstado.clienteDetalleId
     );
@@ -597,6 +604,87 @@ export function crearControladorCrm({
           <div class="drawer-equipo-box">
             ${listaTicketsHtml}
           </div>
+        </div>
+      `;
+    } else if (crmEstado.fichaTab === 'comercial') {
+      const otsCliente = ordenesTrabajo.filter(
+        (ot) => (ot?.clienteId && ot.clienteId === idCli) || (ot?.clienteRut && cliente.rut && ot.clienteRut === cliente.rut)
+      );
+      const cotsCliente = cotizaciones.filter(
+        (cot) => (cot?.clienteId && cot.clienteId === idCli) || (cot?.clienteRut && cliente.rut && cot.clienteRut === cliente.rut)
+      );
+
+      const otsHtml = otsCliente.length
+        ? otsCliente
+            .map((ot) => {
+              const idOt = ot.id || ot.codigo;
+              return `
+                <div class="crm-360-list-card">
+                  <div style="min-width: 0;">
+                    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px;">
+                      <span class="equipment-code-pill">${escaparHtml(ot.codigo)}</span>
+                      <span class="badge badge-crm-servicio">${escaparHtml(ot.tipoTrabajo)}</span>
+                      <span class="badge badge-etapa-abierto">${escaparHtml(ot.estado)}</span>
+                    </div>
+                    <strong style="display: block; margin-top: 4px;">${escaparHtml(ot.tecnicoAsignado)} · ${Number(ot.horasTecnicas ?? 0)} h</strong>
+                    <span class="table-sub">${escaparHtml(ot.diagnosticoYTrabajos)}</span>
+                  </div>
+                  <div class="table-actions-cell">
+                    <button type="button" class="btn-action" data-crm-editar-ot="${escaparHtml(idOt)}">Editar</button>
+                    <button type="button" class="btn-action btn-action-extender" data-crm-pdf-ot="${escaparHtml(idOt)}">PDF</button>
+                  </div>
+                </div>
+              `;
+            })
+            .join('')
+        : '<span class="field-hint">Sin Órdenes de Trabajo registradas para este cliente.</span>';
+
+      const cotsHtml = cotsCliente.length
+        ? cotsCliente
+            .map((cot) => {
+              const idCot = cot.id || cot.codigo;
+              return `
+                <div class="crm-360-list-card">
+                  <div style="min-width: 0;">
+                    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px;">
+                      <span class="equipment-code-pill">${escaparHtml(cot.codigo)}</span>
+                      <span class="badge badge-etapa-en_proceso">${escaparHtml(cot.estado)}</span>
+                      <strong>${escaparHtml(formatearClp(cot.totalBruto))}</strong>
+                    </div>
+                    <span class="table-sub">
+                      Emitida: ${escaparHtml(formatearFechaSantiago(cot.creadoEn))} · Validez: ${Number(cot.validezDias || 15)} días
+                      ${cot.origenRef ? ` · Ref: ${escaparHtml(cot.origenRef)}` : ''}
+                    </span>
+                  </div>
+                  <div class="table-actions-cell">
+                    <button type="button" class="btn-action" data-crm-editar-cot="${escaparHtml(idCot)}">Editar</button>
+                    <button type="button" class="btn-action btn-action-extender" data-crm-pdf-cot="${escaparHtml(idCot)}">PDF</button>
+                  </div>
+                </div>
+              `;
+            })
+            .join('')
+        : '<span class="field-hint">Sin Cotizaciones registradas para este cliente.</span>';
+
+      crmDom.drawerBody.innerHTML = `
+        <div class="drawer-section">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px;">
+            <h4 style="margin: 0;">Órdenes de Trabajo (${otsCliente.length})</h4>
+            <button type="button" class="btn-action btn-action-extender" data-crm-nueva-ot="${escaparHtml(idCli)}">
+              + Nueva OT
+            </button>
+          </div>
+          <div class="drawer-equipo-box">${otsHtml}</div>
+        </div>
+
+        <div class="drawer-section">
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 10px;">
+            <h4 style="margin: 0;">Cotizaciones (${cotsCliente.length})</h4>
+            <button type="button" class="btn-action btn-action-extender" data-crm-nueva-cot="${escaparHtml(idCli)}">
+              + Nueva Cotización
+            </button>
+          </div>
+          <div class="drawer-equipo-box">${cotsHtml}</div>
         </div>
       `;
     } else {
@@ -1007,6 +1095,58 @@ export function crearControladorCrm({
         const ticketId = btnTicket.dataset.crmAbrirTicket;
         cerrarDrawerCrm();
         if (typeof onAbrirTicket === 'function') onAbrirTicket(ticketId);
+        return;
+      }
+
+      const btnNuevaOt = event.target.closest('[data-crm-nueva-ot]');
+      if (btnNuevaOt && clienteActual) {
+        cerrarDrawerCrm();
+        if (typeof onNuevaOtCliente === 'function') onNuevaOtCliente(clienteActual);
+        return;
+      }
+
+      const btnNuevaCot = event.target.closest('[data-crm-nueva-cot]');
+      if (btnNuevaCot && clienteActual) {
+        cerrarDrawerCrm();
+        if (typeof onNuevaCotizacionCliente === 'function') onNuevaCotizacionCliente(clienteActual);
+        return;
+      }
+
+      const btnEditarOt = event.target.closest('[data-crm-editar-ot]');
+      if (btnEditarOt) {
+        const { ordenesTrabajo = [] } = getState();
+        const ot = ordenesTrabajo.find((o) => (o.id || o.codigo) === btnEditarOt.dataset.crmEditarOt);
+        if (ot && typeof onEditarOt === 'function') {
+          cerrarDrawerCrm();
+          onEditarOt(ot);
+        }
+        return;
+      }
+
+      const btnPdfOt = event.target.closest('[data-crm-pdf-ot]');
+      if (btnPdfOt) {
+        const { ordenesTrabajo = [] } = getState();
+        const ot = ordenesTrabajo.find((o) => (o.id || o.codigo) === btnPdfOt.dataset.crmPdfOt);
+        if (ot && typeof onPdfOt === 'function') onPdfOt(ot);
+        return;
+      }
+
+      const btnEditarCot = event.target.closest('[data-crm-editar-cot]');
+      if (btnEditarCot) {
+        const { cotizaciones = [] } = getState();
+        const cot = cotizaciones.find((c) => (c.id || c.codigo) === btnEditarCot.dataset.crmEditarCot);
+        if (cot && typeof onEditarCotizacion === 'function') {
+          cerrarDrawerCrm();
+          onEditarCotizacion(cot);
+        }
+        return;
+      }
+
+      const btnPdfCot = event.target.closest('[data-crm-pdf-cot]');
+      if (btnPdfCot) {
+        const { cotizaciones = [] } = getState();
+        const cot = cotizaciones.find((c) => (c.id || c.codigo) === btnPdfCot.dataset.crmPdfCot);
+        if (cot && typeof onPdfCotizacion === 'function') onPdfCotizacion(cot);
         return;
       }
 

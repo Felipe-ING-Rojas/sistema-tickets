@@ -39,7 +39,9 @@ export const COLECCIONES = Object.freeze({
   TICKETS: 'tickets',
   CONFIGURACION: 'configuracion',
   EQUIPOS: 'equipos',
-  CLIENTES: 'clientes'
+  CLIENTES: 'clientes',
+  ORDENES_TRABAJO: 'ordenes_trabajo',
+  COTIZACIONES: 'cotizaciones'
 });
 
 /**

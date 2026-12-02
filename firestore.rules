@@ -13,10 +13,21 @@ rules_version = '2';
 //   - creado_en: timestamp (immutable)
 //   - actualizado_en: timestamp
 //
-// Collection: configuracion/{docId} ('admin')
-//   - password_hash: string (1..128)
-//   - password_salt: string (1..128)
-//   - actualizado_en: timestamp
+// Collection: configuracion/{docId} ('admin' | 'empresa')
+//   Doc 'admin':
+//     - password_hash: string (1..128)
+//     - password_salt: string (1..128)
+//     - actualizado_en: timestamp
+//   Doc 'empresa':
+//     - nombre: string (1..160)
+//     - rut: string (0..240)
+//     - giro: string (0..240)
+//     - direccion: string (0..240)
+//     - telefono: string (0..240)
+//     - email: string (0..240)
+//     - datosBancarios: string (0..1000)
+//     - piePagina: string (0..1000)
+//     - actualizadoEn: timestamp
 //
 // Collection: tickets/{ticketId}
 //   - user_id: string (^USR-[A-Z0-9]{6}$, immutable)
@@ -49,6 +60,44 @@ rules_version = '2';
 //   - ubicacion: map { ciudad (0..120), direccion (0..240), referenciaTerreno (0..300) }
 //   - usuariosVinculados: list (<= 200 códigos USR-XXXXXX)
 //   - bitacora: list (<= 500 entradas { fecha, autor, tipo, texto })
+//   - creadoEn: timestamp (immutable)
+//   - actualizadoEn: timestamp
+//
+// Collection: ordenes_trabajo/{otId}
+//   - id: string (optional, 1..30, immutable if present)
+//   - codigo: string (^OT-[0-9]{4,}$, 1..30, immutable)
+//   - clienteId: string (0..60)
+//   - clienteNombre: string (1..160)
+//   - clienteRut: string (0..20)
+//   - ticketId: null | string (0..60)
+//   - equipoCodigo: null | string (0..40)
+//   - tecnicoAsignado: string (1..120)
+//   - tipoTrabajo: string ('Soporte en Terreno' | 'Instalación / Proyecto' | 'Mantención Preventiva' | 'Laboratorio')
+//   - estado: string ('Pendiente' | 'En Ejecución' | 'Completada' | 'Facturada')
+//   - fechaProgramada: string (0..40)
+//   - horasTecnicas: number (>= 0)
+//   - materialesUsados: list (<= 200 items { descripcion, cantidad, costoUnitario })
+//   - diagnosticoYTrabajos: string (1..4000)
+//   - observacionesCierre: string (0..2000)
+//   - creadoEn: timestamp (immutable)
+//   - actualizadoEn: timestamp
+//
+// Collection: cotizaciones/{cotId}
+//   - id: string (optional, 1..30, immutable if present)
+//   - codigo: string (^COT-[0-9]{4,}$, 1..30, immutable)
+//   - clienteId: string (0..60)
+//   - clienteNombre: string (1..160)
+//   - clienteRut: string (0..20)
+//   - contactoNombre: string (0..120)
+//   - contactoEmail: string (0..160)
+//   - origenRef: null | string (0..60)
+//   - estado: string ('Borrador' | 'Enviada' | 'Aprobada' | 'Rechazada' | 'Facturada')
+//   - validezDias: number (1..365)
+//   - items: list (1..200 items { descripcion, cantidad, precioUnitario, descuentoPct })
+//   - subtotalNeto: number (>= 0)
+//   - iva19: number (>= 0)
+//   - totalBruto: number (>= 0)
+//   - condicionesComerciales: string (0..2000)
 //   - creadoEn: timestamp (immutable)
 //   - actualizadoEn: timestamp
 //
@@ -247,6 +296,207 @@ service cloud.firestore {
         && data.actualizadoEn is timestamp;
     }
 
+    function esEmpresaConfigValida(data) {
+      return data.keys().hasAll([
+          'nombre',
+          'rut',
+          'giro',
+          'direccion',
+          'telefono',
+          'email',
+          'datosBancarios',
+          'piePagina',
+          'actualizadoEn'
+        ])
+        && data.keys().hasOnly([
+          'nombre',
+          'rut',
+          'giro',
+          'direccion',
+          'telefono',
+          'email',
+          'datosBancarios',
+          'piePagina',
+          'actualizadoEn'
+        ])
+        && esTextoNoVacio(data.nombre, 160)
+        && data.rut is string && data.rut.size() <= 240
+        && data.giro is string && data.giro.size() <= 240
+        && data.direccion is string && data.direccion.size() <= 240
+        && data.telefono is string && data.telefono.size() <= 240
+        && data.email is string && data.email.size() <= 240
+        && data.datosBancarios is string && data.datosBancarios.size() <= 1000
+        && data.piePagina is string && data.piePagina.size() <= 1000
+        && data.actualizadoEn is timestamp;
+    }
+
+    function esCodigoOtValido(codigo) {
+      return esTextoNoVacio(codigo, 30)
+        && codigo.matches('^OT-[0-9]{4,}$');
+    }
+
+    function esTipoTrabajoOtValido(tipoTrabajo) {
+      return tipoTrabajo in [
+        'Soporte en Terreno',
+        'Instalación / Proyecto',
+        'Mantención Preventiva',
+        'Laboratorio'
+      ];
+    }
+
+    function esEstadoOtValido(estado) {
+      return estado in ['Pendiente', 'En Ejecución', 'Completada', 'Facturada'];
+    }
+
+    function esMaterialOtValido(material) {
+      return material is map
+        && material.keys().hasAll(['descripcion', 'cantidad', 'costoUnitario'])
+        && material.keys().hasOnly(['descripcion', 'cantidad', 'costoUnitario'])
+        && esTextoNoVacio(material.descripcion, 500)
+        && material.cantidad is number && material.cantidad >= 0
+        && material.costoUnitario is number && material.costoUnitario >= 0;
+    }
+
+    function esOrdenTrabajoValida(data) {
+      return data.keys().hasAll([
+          'codigo',
+          'clienteId',
+          'clienteNombre',
+          'clienteRut',
+          'ticketId',
+          'equipoCodigo',
+          'tecnicoAsignado',
+          'tipoTrabajo',
+          'estado',
+          'fechaProgramada',
+          'horasTecnicas',
+          'materialesUsados',
+          'diagnosticoYTrabajos',
+          'observacionesCierre',
+          'creadoEn',
+          'actualizadoEn'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'codigo',
+          'clienteId',
+          'clienteNombre',
+          'clienteRut',
+          'ticketId',
+          'equipoCodigo',
+          'tecnicoAsignado',
+          'tipoTrabajo',
+          'estado',
+          'fechaProgramada',
+          'horasTecnicas',
+          'materialesUsados',
+          'diagnosticoYTrabajos',
+          'observacionesCierre',
+          'creadoEn',
+          'actualizadoEn'
+        ])
+        && (!('id' in data) || esTextoNoVacio(data.id, 30))
+        && esCodigoOtValido(data.codigo)
+        && data.clienteId is string && data.clienteId.size() <= 60
+        && esTextoNoVacio(data.clienteNombre, 160)
+        && data.clienteRut is string && data.clienteRut.size() <= 20
+        && (data.ticketId == null || (data.ticketId is string && data.ticketId.size() <= 60))
+        && (data.equipoCodigo == null || (data.equipoCodigo is string && data.equipoCodigo.size() <= 40))
+        && esTextoNoVacio(data.tecnicoAsignado, 120)
+        && esTipoTrabajoOtValido(data.tipoTrabajo)
+        && esEstadoOtValido(data.estado)
+        && data.fechaProgramada is string && data.fechaProgramada.size() <= 40
+        && (data.horasTecnicas is number) && data.horasTecnicas >= 0
+        && data.materialesUsados is list
+        && data.materialesUsados.size() <= 200
+        && (data.materialesUsados.size() == 0 || esMaterialOtValido(data.materialesUsados[0]))
+        && (data.materialesUsados.size() == 0 || esMaterialOtValido(data.materialesUsados[data.materialesUsados.size() - 1]))
+        && esTextoNoVacio(data.diagnosticoYTrabajos, 4000)
+        && data.observacionesCierre is string && data.observacionesCierre.size() <= 2000
+        && data.creadoEn is timestamp
+        && data.actualizadoEn is timestamp;
+    }
+
+    function esCodigoCotizacionValido(codigo) {
+      return esTextoNoVacio(codigo, 30)
+        && codigo.matches('^COT-[0-9]{4,}$');
+    }
+
+    function esEstadoCotizacionValido(estado) {
+      return estado in ['Borrador', 'Enviada', 'Aprobada', 'Rechazada', 'Facturada'];
+    }
+
+    function esItemCotizacionValido(item) {
+      return item is map
+        && item.keys().hasAll(['descripcion', 'cantidad', 'precioUnitario', 'descuentoPct'])
+        && item.keys().hasOnly(['descripcion', 'cantidad', 'precioUnitario', 'descuentoPct'])
+        && esTextoNoVacio(item.descripcion, 500)
+        && item.cantidad is number && item.cantidad > 0
+        && item.precioUnitario is number && item.precioUnitario >= 0
+        && item.descuentoPct is number && item.descuentoPct >= 0 && item.descuentoPct <= 100;
+    }
+
+    function esCotizacionValida(data) {
+      return data.keys().hasAll([
+          'codigo',
+          'clienteId',
+          'clienteNombre',
+          'clienteRut',
+          'contactoNombre',
+          'contactoEmail',
+          'origenRef',
+          'estado',
+          'validezDias',
+          'items',
+          'subtotalNeto',
+          'iva19',
+          'totalBruto',
+          'condicionesComerciales',
+          'creadoEn',
+          'actualizadoEn'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'codigo',
+          'clienteId',
+          'clienteNombre',
+          'clienteRut',
+          'contactoNombre',
+          'contactoEmail',
+          'origenRef',
+          'estado',
+          'validezDias',
+          'items',
+          'subtotalNeto',
+          'iva19',
+          'totalBruto',
+          'condicionesComerciales',
+          'creadoEn',
+          'actualizadoEn'
+        ])
+        && (!('id' in data) || esTextoNoVacio(data.id, 30))
+        && esCodigoCotizacionValido(data.codigo)
+        && data.clienteId is string && data.clienteId.size() <= 60
+        && esTextoNoVacio(data.clienteNombre, 160)
+        && data.clienteRut is string && data.clienteRut.size() <= 20
+        && data.contactoNombre is string && data.contactoNombre.size() <= 120
+        && data.contactoEmail is string && data.contactoEmail.size() <= 160
+        && (data.origenRef == null || (data.origenRef is string && data.origenRef.size() <= 60))
+        && esEstadoCotizacionValido(data.estado)
+        && data.validezDias is number && data.validezDias >= 1 && data.validezDias <= 365
+        && data.items is list
+        && data.items.size() >= 1
+        && data.items.size() <= 200
+        && esItemCotizacionValido(data.items[0])
+        && esItemCotizacionValido(data.items[data.items.size() - 1])
+        && data.subtotalNeto is number && data.subtotalNeto >= 0
+        && data.iva19 is number && data.iva19 >= 0
+        && data.totalBruto is number && data.totalBruto >= 0
+        && data.condicionesComerciales is string && data.condicionesComerciales.size() <= 2000
+        && data.creadoEn is timestamp
+        && data.actualizadoEn is timestamp;
+    }
+
     // Colección de perfiles locales registrados en primer uso
     match /usuarios/{userId} {
       allow read: if true;
@@ -270,14 +520,19 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Configuración de contraseña de administración
+    // Configuración de contraseña de administración y datos de empresa emisora
     match /configuracion/{docId} {
       allow read: if true;
 
-      allow create, update: if docId == 'admin'
+      allow create, update: if (
+        docId == 'admin'
         && esTextoNoVacio(request.resource.data.password_hash, 128)
         && esTextoNoVacio(request.resource.data.password_salt, 128)
-        && request.resource.data.actualizado_en is timestamp;
+        && request.resource.data.actualizado_en is timestamp
+      ) || (
+        docId == 'empresa'
+        && esEmpresaConfigValida(request.resource.data)
+      );
 
       allow delete: if false;
     }
@@ -346,6 +601,42 @@ service cloud.firestore {
 
       allow update: if esClienteValido(request.resource.data)
         // Campos inmutables del cliente original
+        && request.resource.data.codigo == resource.data.codigo
+        && request.resource.data.creadoEn == resource.data.creadoEn
+        && (
+          ('id' in resource.data && request.resource.data.id == resource.data.id)
+          || (!('id' in resource.data) && !('id' in request.resource.data))
+        );
+
+      allow delete: if false;
+    }
+
+    // Colección de Órdenes de Trabajo (OT) con trazabilidad operativa
+    match /ordenes_trabajo/{otId} {
+      allow read: if true;
+
+      allow create: if esOrdenTrabajoValida(request.resource.data);
+
+      allow update: if esOrdenTrabajoValida(request.resource.data)
+        // Campos inmutables de la orden de trabajo original
+        && request.resource.data.codigo == resource.data.codigo
+        && request.resource.data.creadoEn == resource.data.creadoEn
+        && (
+          ('id' in resource.data && request.resource.data.id == resource.data.id)
+          || (!('id' in resource.data) && !('id' in request.resource.data))
+        );
+
+      allow delete: if false;
+    }
+
+    // Colección de Cotizaciones Comerciales en CLP
+    match /cotizaciones/{cotId} {
+      allow read: if true;
+
+      allow create: if esCotizacionValida(request.resource.data);
+
+      allow update: if esCotizacionValida(request.resource.data)
+        // Campos inmutables de la cotización original
         && request.resource.data.codigo == resource.data.codigo
         && request.resource.data.creadoEn == resource.data.creadoEn
         && (

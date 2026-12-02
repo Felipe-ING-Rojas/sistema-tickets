@@ -18,6 +18,14 @@ import {
 import { construirMapaUsuarioACliente } from '../modules/crm/crmRules.js';
 import { escucharTodosLosClientes, vincularUsuarioACliente } from '../modules/crm/crmService.js';
 import { crearControladorCrm } from '../modules/crm/crmUi.js';
+import { crearControladorErpComercial } from '../modules/erp/erpComercialUi.js';
+import { EMPRESA_EMISORA_DEFECTO } from '../modules/erp/erpRules.js';
+import {
+  escucharConfigEmpresa,
+  escucharTodasLasCotizaciones,
+  escucharTodasLasOrdenesTrabajo,
+  guardarConfigEmpresa
+} from '../modules/erp/erpService.js';
 import { escucharTodosLosEquipos } from '../modules/inventory/inventoryService.js';
 import { crearControladorInventario } from '../modules/inventory/inventoryUi.js';
 import { renderizarGraficoAreas, renderizarGraficoEstadoSvg } from '../modules/tickets/ticketCharts.js';
@@ -82,8 +90,8 @@ const META_VISTAS = Object.freeze({
     subtitulo: 'Cartera de clientes, Ficha 360°, contactos USR y bitácora comercial'
   },
   erp: {
-    titulo: 'Operaciones e Inventario (ERP)',
-    subtitulo: 'Inventario de activos, asignaciones por usuario y hoja de vida'
+    titulo: 'Operaciones y Comercial (ERP)',
+    subtitulo: 'Inventario de activos, Órdenes de Trabajo (OT) y Cotizaciones PDF en CLP'
   },
   configuracion: {
     titulo: 'Configuración',
@@ -121,6 +129,9 @@ const estadoPanel = {
   usuarios: [],
   equipos: [],
   clientes: [],
+  ordenesTrabajo: [],
+  cotizaciones: [],
+  empresa: { ...EMPRESA_EMISORA_DEFECTO },
   plantillas: [],
   ticketDetalleId: null,
   modoDatos: 'local',
@@ -129,6 +140,9 @@ const estadoPanel = {
   desuscribirUsuarios: null,
   desuscribirEquipos: null,
   desuscribirClientes: null,
+  desuscribirOt: null,
+  desuscribirCotizaciones: null,
+  desuscribirEmpresa: null,
   intervaloReloj: null,
   modalEstado: { ticket: null, nuevoEstado: null },
   modalExtension: { ticket: null, alTopeSeleccionado: false },
@@ -136,6 +150,14 @@ const estadoPanel = {
 };
 
 const dom = {};
+
+const controladorErpComercial = crearControladorErpComercial({
+  getState: () => estadoPanel,
+  escaparHtml,
+  formatearFechaSantiago,
+  mostrarFeedback,
+  onCambiarAVistaErp: () => cambiarVista('erp')
+});
 
 const controladorCrm = crearControladorCrm({
   getState: () => estadoPanel,
@@ -149,11 +171,40 @@ const controladorCrm = crearControladorCrm({
     abrirDrawerDetalle(ticketId);
   },
   onAbrirEquipo: (equipoId) => {
+    controladorErpComercial.cambiarSubtab('inventario');
     controladorErp.abrirDrawerEquipo(equipoId);
   },
   onAbrirModalClaveUsuario: (usuario) => {
     abrirModalClaveUsuario(usuario);
-  }
+  },
+  onNuevaOtCliente: (cliente) => {
+    controladorErpComercial.abrirNuevaOtPrellenada({
+      clienteId: cliente.id || cliente.codigo,
+      clienteNombre: cliente.nombre,
+      clienteRut: cliente.rut
+    });
+  },
+  onNuevaCotizacionCliente: (cliente) => {
+    controladorErpComercial.abrirNuevaCotizacionPrellenada({
+      clienteId: cliente.id || cliente.codigo,
+      clienteNombre: cliente.nombre,
+      clienteRut: cliente.rut,
+      contactoNombre: cliente.contactoPrincipal?.nombre || '',
+      contactoEmail: cliente.contactoPrincipal?.email || ''
+    });
+  },
+  onEditarOt: (ot) => {
+    cambiarVista('erp');
+    controladorErpComercial.cambiarSubtab('ot');
+    controladorErpComercial.abrirModalOt(ot);
+  },
+  onEditarCotizacion: (cot) => {
+    cambiarVista('erp');
+    controladorErpComercial.cambiarSubtab('cotizaciones');
+    controladorErpComercial.abrirModalCotizacion(cot);
+  },
+  onPdfOt: (ot) => controladorErpComercial.abrirPdfOt(ot),
+  onPdfCotizacion: (cot) => controladorErpComercial.abrirPdfCotizacion(cot)
 });
 
 const controladorErp = crearControladorInventario({
@@ -242,6 +293,17 @@ function capturarElementos() {
   dom.inputPlantillaTexto = document.getElementById('plantilla-texto');
   dom.plantillasFeedback = document.getElementById('plantillas-feedback');
   dom.btnRestablecerPlantillas = document.getElementById('btn-restablecer-plantillas');
+  dom.formConfigEmpresa = document.getElementById('form-config-empresa');
+  dom.empNombre = document.getElementById('emp-nombre');
+  dom.empRut = document.getElementById('emp-rut');
+  dom.empGiro = document.getElementById('emp-giro');
+  dom.empDireccion = document.getElementById('emp-direccion');
+  dom.empTelefono = document.getElementById('emp-telefono');
+  dom.empEmail = document.getElementById('emp-email');
+  dom.empDatosBancarios = document.getElementById('emp-datos-bancarios');
+  dom.empPiePagina = document.getElementById('emp-pie-pagina');
+  dom.empresaFeedback = document.getElementById('empresa-feedback');
+  dom.btnGuardarConfigEmpresa = document.getElementById('btn-guardar-config-empresa');
 
   // Drawer Detalle
   dom.drawerDetalle = document.getElementById('drawer-ticket-detalle');
@@ -255,6 +317,8 @@ function capturarElementos() {
   dom.drawerTicketEquipoInfo = document.getElementById('drawer-ticket-equipo-info');
   dom.drawerSelectEtapa = document.getElementById('drawer-select-etapa');
   dom.drawerActionButtons = document.getElementById('drawer-action-buttons');
+  dom.btnTicketGenerarOt = document.getElementById('btn-ticket-generar-ot');
+  dom.btnTicketCrearCotizacion = document.getElementById('btn-ticket-crear-cotizacion');
   dom.drawerTemplateChips = document.getElementById('drawer-template-chips');
   dom.formDrawerComentario = document.getElementById('form-drawer-comentario');
   dom.drawerComentarioInput = document.getElementById('drawer-comentario-input');
@@ -311,6 +375,7 @@ function capturarElementos() {
 
   controladorCrm.capturarElementosCrm();
   controladorErp.capturarElementosErp();
+  controladorErpComercial.capturarElementos();
 }
 
 function escaparHtml(valor) {
@@ -779,6 +844,16 @@ async function renderizarConfiguracion() {
         )
         .join('')
     : '<div class="empty-state"><strong>Sin plantillas</strong><span>Agrega una nueva plantilla de respuesta rápida abajo.</span></div>';
+
+  const emp = estadoPanel.empresa || EMPRESA_EMISORA_DEFECTO;
+  if (dom.empNombre) dom.empNombre.value = emp.nombre || '';
+  if (dom.empRut) dom.empRut.value = emp.rut || '';
+  if (dom.empGiro) dom.empGiro.value = emp.giro || '';
+  if (dom.empDireccion) dom.empDireccion.value = emp.direccion || '';
+  if (dom.empTelefono) dom.empTelefono.value = emp.telefono || '';
+  if (dom.empEmail) dom.empEmail.value = emp.email || '';
+  if (dom.empDatosBancarios) dom.empDatosBancarios.value = emp.datosBancarios || '';
+  if (dom.empPiePagina) dom.empPiePagina.value = emp.piePagina || '';
 }
 
 function renderizarDetalleDrawer() {
@@ -1370,6 +1445,15 @@ async function iniciarPanelSoporte() {
   if (typeof estadoPanel.desuscribirClientes === 'function') {
     estadoPanel.desuscribirClientes();
   }
+  if (typeof estadoPanel.desuscribirOt === 'function') {
+    estadoPanel.desuscribirOt();
+  }
+  if (typeof estadoPanel.desuscribirCotizaciones === 'function') {
+    estadoPanel.desuscribirCotizaciones();
+  }
+  if (typeof estadoPanel.desuscribirEmpresa === 'function') {
+    estadoPanel.desuscribirEmpresa();
+  }
 
   estadoPanel.desuscribirListener = await escucharTodosLosTickets(
     ({ tickets, metadata, modo }) => {
@@ -1412,10 +1496,45 @@ async function iniciarPanelSoporte() {
       estadoPanel.clientes = clientes;
       controladorCrm.renderizarCrm();
       controladorErp.renderizarErp();
+      controladorErpComercial.renderizarErpComercial();
       renderizarDetalleDrawer();
     },
     (error) => {
       console.error('[Workspace] Error al escuchar clientes CRM:', error);
+    }
+  );
+
+  estadoPanel.desuscribirOt = await escucharTodasLasOrdenesTrabajo(
+    ({ ordenes }) => {
+      estadoPanel.ordenesTrabajo = ordenes;
+      controladorErpComercial.renderizarErpComercial();
+      controladorCrm.renderizarCrm();
+    },
+    (error) => {
+      console.error('[Workspace] Error al escuchar órdenes de trabajo:', error);
+    }
+  );
+
+  estadoPanel.desuscribirCotizaciones = await escucharTodasLasCotizaciones(
+    ({ cotizaciones }) => {
+      estadoPanel.cotizaciones = cotizaciones;
+      controladorErpComercial.renderizarErpComercial();
+      controladorCrm.renderizarCrm();
+    },
+    (error) => {
+      console.error('[Workspace] Error al escuchar cotizaciones:', error);
+    }
+  );
+
+  estadoPanel.desuscribirEmpresa = await escucharConfigEmpresa(
+    ({ empresa }) => {
+      estadoPanel.empresa = empresa;
+      if (estadoPanel.vistaActual === 'configuracion') {
+        renderizarConfiguracion();
+      }
+    },
+    (error) => {
+      console.error('[Workspace] Error al escuchar configuración de empresa:', error);
     }
   );
 
@@ -1447,6 +1566,18 @@ function bloquearPanelSoporte() {
   if (typeof estadoPanel.desuscribirClientes === 'function') {
     estadoPanel.desuscribirClientes();
     estadoPanel.desuscribirClientes = null;
+  }
+  if (typeof estadoPanel.desuscribirOt === 'function') {
+    estadoPanel.desuscribirOt();
+    estadoPanel.desuscribirOt = null;
+  }
+  if (typeof estadoPanel.desuscribirCotizaciones === 'function') {
+    estadoPanel.desuscribirCotizaciones();
+    estadoPanel.desuscribirCotizaciones = null;
+  }
+  if (typeof estadoPanel.desuscribirEmpresa === 'function') {
+    estadoPanel.desuscribirEmpresa();
+    estadoPanel.desuscribirEmpresa = null;
   }
   if (estadoPanel.intervaloReloj) {
     clearInterval(estadoPanel.intervaloReloj);
@@ -1506,6 +1637,7 @@ function enlazarEventos() {
       dom.globalSearch.focus();
       dom.globalSearch.select();
     } else if (event.key === 'Escape') {
+      if (controladorErpComercial.manejarEscape()) return;
       if (controladorCrm.manejarEscape()) return;
       if (!dom.drawerDetalle.classList.contains('oculto')) {
         cerrarDrawerDetalle();
@@ -1521,6 +1653,7 @@ function enlazarEventos() {
       controladorCrm.renderizarCrm();
     } else if (estadoPanel.vistaActual === 'erp') {
       controladorErp.renderizarErp();
+      controladorErpComercial.renderizarErpComercial();
     } else {
       renderizarTodo();
     }
@@ -1724,6 +1857,46 @@ function enlazarEventos() {
     }
   });
 
+  dom.btnTicketGenerarOt?.addEventListener('click', () => {
+    const ticket = estadoPanel.tickets.find((t) => t.ticket_id === estadoPanel.ticketDetalleId);
+    if (!ticket) return;
+    const mapaUserCliente = construirMapaUsuarioACliente(estadoPanel.clientes);
+    const cli = mapaUserCliente.get(String(ticket.user_id || '').trim().toUpperCase());
+    cerrarDrawerDetalle();
+    controladorErpComercial.abrirNuevaOtPrellenada({
+      clienteId: cli ? (cli.id || cli.codigo) : '',
+      clienteNombre: cli ? cli.nombre : `${ticket.nombre_apellido} (${ticket.area_trabajo})`,
+      clienteRut: cli ? cli.rut : '',
+      ticketId: ticket.ticket_id,
+      equipoCodigo: ticket.equipoCodigo || '',
+      diagnosticoYTrabajos: `${ticket.titulo}\n${ticket.descripcion || ''}`.trim()
+    });
+  });
+
+  dom.btnTicketCrearCotizacion?.addEventListener('click', () => {
+    const ticket = estadoPanel.tickets.find((t) => t.ticket_id === estadoPanel.ticketDetalleId);
+    if (!ticket) return;
+    const mapaUserCliente = construirMapaUsuarioACliente(estadoPanel.clientes);
+    const cli = mapaUserCliente.get(String(ticket.user_id || '').trim().toUpperCase());
+    cerrarDrawerDetalle();
+    controladorErpComercial.abrirNuevaCotizacionPrellenada({
+      clienteId: cli ? (cli.id || cli.codigo) : '',
+      clienteNombre: cli ? cli.nombre : `${ticket.nombre_apellido} (${ticket.area_trabajo})`,
+      clienteRut: cli ? cli.rut : '',
+      contactoNombre: cli?.contactoPrincipal?.nombre || ticket.nombre_apellido || '',
+      contactoEmail: cli?.contactoPrincipal?.email || '',
+      origenRef: ticket.ticket_id,
+      items: [
+        {
+          descripcion: ticket.titulo,
+          cantidad: 1,
+          precioUnitario: 35000,
+          descuentoPct: 0
+        }
+      ]
+    });
+  });
+
   dom.drawerSelectEtapa.addEventListener('change', (event) => {
     if (!estadoPanel.ticketDetalleId) return;
     moverTicketEtapaKanban(estadoPanel.ticketDetalleId, event.target.value);
@@ -1814,6 +1987,32 @@ function enlazarEventos() {
     renderizarConfiguracion();
   });
 
+  dom.formConfigEmpresa?.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    mostrarFeedback(dom.empresaFeedback, '', '');
+    dom.btnGuardarConfigEmpresa.disabled = true;
+    dom.btnGuardarConfigEmpresa.textContent = 'Guardando...';
+    try {
+      const res = await guardarConfigEmpresa({
+        nombre: dom.empNombre.value,
+        rut: dom.empRut.value,
+        giro: dom.empGiro.value,
+        direccion: dom.empDireccion.value,
+        telefono: dom.empTelefono.value,
+        email: dom.empEmail.value,
+        datosBancarios: dom.empDatosBancarios.value,
+        piePagina: dom.empPiePagina.value
+      });
+      estadoPanel.empresa = res.empresa;
+      mostrarFeedback(dom.empresaFeedback, 'success', 'Datos de empresa emisora guardados correctamente.');
+    } catch (err) {
+      mostrarFeedback(dom.empresaFeedback, 'error', err.message || 'No se pudieron guardar los datos de empresa.');
+    } finally {
+      dom.btnGuardarConfigEmpresa.disabled = false;
+      dom.btnGuardarConfigEmpresa.textContent = 'Guardar Datos de Empresa';
+    }
+  });
+
   // Modal Estado
   dom.modalEstadoTemplates.addEventListener('click', (event) => {
     const btn = event.target.closest('[data-modal-plantilla]');
@@ -1883,6 +2082,7 @@ function enlazarEventos() {
 
   controladorCrm.enlazarEventosCrm();
   controladorErp.enlazarEventosErp();
+  controladorErpComercial.enlazarEventos();
 }
 
 async function inicializarSoporte() {

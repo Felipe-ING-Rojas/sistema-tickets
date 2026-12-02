@@ -1740,3 +1740,308 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* ERP OT, Cotizaciones Dinámicas y Comprobante PDF Limpio */
+.erp-line-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 74px 110px 92px 32px;
+  gap: 8px;
+  align-items: center;
+  padding: 6px;
+  background: var(--bg-app);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+}
+
+.erp-line-row-cot {
+  grid-template-columns: minmax(0, 1fr) 68px 105px 68px 92px 32px;
+}
+
+.erp-line-row input {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  font-size: 0.8rem;
+  font-family: inherit;
+}
+
+.erp-line-total {
+  text-align: right;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.erp-lines-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.cot-totals-summary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 16px;
+  padding: 10px 14px;
+  background: var(--bg-app);
+  border: 1px solid var(--border-subtle);
+  border-radius: 9px;
+  font-size: 0.84rem;
+}
+
+.cot-totals-summary strong {
+  color: var(--text-primary);
+}
+
+.pdf-modal-card {
+  width: 100%;
+  max-width: 860px;
+  max-height: 94vh;
+  background: #e2e8f0;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.pdf-modal-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 18px;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.pdf-modal-scroll {
+  padding: 20px;
+  overflow-y: auto;
+  flex: 1;
+}
+
+.pdf-sheet {
+  background: #ffffff;
+  color: #0f172a;
+  padding: 32px 36px;
+  border-radius: 6px;
+  box-shadow: 0 4px 20px rgba(15, 23, 42, 0.12);
+  font-size: 0.86rem;
+  line-height: 1.45;
+}
+
+.pdf-doc-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 20px;
+  padding-bottom: 16px;
+  border-bottom: 2px solid #0f172a;
+  margin-bottom: 18px;
+}
+
+.pdf-company-name {
+  margin: 0 0 4px;
+  font-size: 1.2rem;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.pdf-company-meta {
+  margin: 0;
+  font-size: 0.78rem;
+  color: #475569;
+}
+
+.pdf-folio-box {
+  text-align: right;
+  border: 1.5px solid #0f172a;
+  border-radius: 6px;
+  padding: 8px 14px;
+  min-width: 210px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pdf-folio-label {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #475569;
+}
+
+.pdf-folio-code {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: #1d4ed8;
+}
+
+.pdf-folio-meta {
+  font-size: 0.74rem;
+  color: #334155;
+}
+
+.pdf-info-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 16px;
+}
+
+.pdf-info-card {
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  padding: 10px 12px;
+  background: #f8fafc;
+}
+
+.pdf-info-card h4 {
+  margin: 0 0 6px;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #475569;
+}
+
+.pdf-info-card p {
+  margin: 0;
+  font-size: 0.8rem;
+  color: #0f172a;
+}
+
+.pdf-table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 16px;
+  font-size: 0.8rem;
+}
+
+.pdf-table th {
+  background: #0f172a;
+  color: #ffffff;
+  text-align: left;
+  padding: 8px 10px;
+  font-weight: 700;
+}
+
+.pdf-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.pdf-totals-wrap {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 18px;
+}
+
+.pdf-totals-box {
+  min-width: 250px;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+  padding: 10px 14px;
+  background: #f8fafc;
+}
+
+.pdf-total-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 3px 0;
+  font-size: 0.82rem;
+}
+
+.pdf-total-grand {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1.5px solid #0f172a;
+  font-size: 0.94rem;
+}
+
+.pdf-footer {
+  border-top: 1px solid #cbd5e1;
+  padding-top: 12px;
+  font-size: 0.76rem;
+  color: #334155;
+}
+
+.pdf-footer p {
+  margin: 0 0 4px;
+}
+
+.pdf-footnote {
+  color: #64748b;
+}
+
+.pdf-signatures {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 36px;
+  margin-top: 38px;
+}
+
+.pdf-sign-box {
+  text-align: center;
+  font-size: 0.78rem;
+}
+
+.pdf-sign-line {
+  border-top: 1px solid #0f172a;
+  margin-bottom: 6px;
+}
+
+.pdf-sign-box strong {
+  display: block;
+}
+
+.pdf-sign-box span {
+  color: #475569;
+  font-size: 0.72rem;
+}
+
+@media print {
+  body {
+    background: #ffffff !important;
+  }
+
+  #pantalla-acceso-soporte,
+  #panel-soporte,
+  .modal-backdrop:not(#modal-documento-pdf),
+  .drawer-backdrop,
+  .pdf-modal-toolbar {
+    display: none !important;
+  }
+
+  #modal-documento-pdf {
+    position: static !important;
+    inset: auto !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+    display: block !important;
+  }
+
+  .pdf-modal-card {
+    max-width: none !important;
+    max-height: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    border-radius: 0 !important;
+  }
+
+  .pdf-modal-scroll {
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+
+  .pdf-sheet {
+    box-shadow: none !important;
+    padding: 12px 16px !important;
+  }
+}
